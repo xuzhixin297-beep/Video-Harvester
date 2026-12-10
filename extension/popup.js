@@ -1,4 +1,4 @@
-import { apiCall, detectBase, readCookies } from "./common.js";
+﻿import { apiCall, detectBase, readCookies } from "./common.js";
 
 const $ = (id) => document.getElementById(id);
 let base = null;
@@ -72,7 +72,7 @@ async function init() {
   tab = current;
   if (!tab?.url || !/^https?:/i.test(tab.url)) {
     setStatus("当前页面不支持", "bad");
-    showError("这个页面（chrome://、扩展页、新标签页）没有可抓取的内容。打开视频页面再点扩展。");
+    showError("这个页面（chrome:// / edge://、扩展页、新标签页）没有可抓取的内容。打开视频页面再点扩展。");
     return;
   }
 
