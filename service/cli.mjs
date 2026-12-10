@@ -6,10 +6,14 @@ import { loadConfig } from "./lib/config.mjs";
 
 const args = process.argv.slice(2);
 const flag = (name, fallback) => {
-  const hit = args.find((a) => a === `--${name}` || a.startsWith(`--${name}=`));
-  if (!hit) return fallback;
+  const idx = args.findIndex((a) => a === `--${name}` || a.startsWith(`--${name}=`));
+  if (idx === -1) return fallback;
+  const hit = args[idx];
   const eq = hit.indexOf("=");
-  return eq === -1 ? true : hit.slice(eq + 1);
+  if (eq !== -1) return hit.slice(eq + 1);
+  // 支持 `--port 9600` 这种空格写法；后面紧跟另一个 --flag 时按布尔开关处理
+  const next = args[idx + 1];
+  return next && !next.startsWith("--") ? next : true;
 };
 
 const log = (...parts) => {

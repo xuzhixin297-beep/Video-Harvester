@@ -1,5 +1,3 @@
-* text=auto eol=lf
-*.png binary
-*.ico binary
-*.zip binary
-*.exe binary
+# Windows 批处理必须保持 CRLF，否则 cmd 会静默不执行后面的行
+*.cmd text eol=crlf
+*.bat text eol=crlf
