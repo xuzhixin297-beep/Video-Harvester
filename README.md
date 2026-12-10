@@ -1,4 +1,4 @@
-# Video Harvester · 视频抓取器
+﻿# Video Harvester · 视频抓取器
 
 把浏览器里正在播放的视频，以**原始最高分辨率**（1080p / 1440p / 2160p）保存成 MP4 到本地。
 
@@ -6,7 +6,7 @@
 
 | 部分 | 作用 |
 | --- | --- |
-| **Chrome 扩展** | 抓当前标签页的视频地址、带上你的 Cookie 和 Referer，一键交给本地服务；也能列出页面里出现的所有 HLS/MP4 流。 |
+| **浏览器扩展**（Chrome / Edge） | 抓当前标签页的视频地址、带上你的 Cookie 和 Referer，一键交给本地服务；也能列出页面里出现的所有 HLS/MP4 流。 |
 | **本地服务 + 面板** | `localhost:9527` 的下载面板：探测清晰度、选轨、加入下载队列、看进度、打开文件。底层用 `yt-dlp + ffmpeg` 组合音视频并合并成 MP4。 |
 
 > 只处理**没有 DRM 加密**的视频（绝大多数流媒体站的免费内容、同人/补帧站、私人收藏页）。Netflix / Disney+ / U-NEXT 这类 Widevine 加密站点会明确报错"视频受 DRM 保护"，不会假装能下载。
@@ -58,11 +58,20 @@ npm start
 
 看到 `✓ 面板已就绪：http://127.0.0.1:9527/` 就成功了，浏览器打开这个地址就是面板。
 
-### 3. 装扩展
+### 3. 装扩展（Chrome / Edge 都行）
 
-`chrome://extensions` → 右上角打开「开发者模式」→「加载已解压的扩展程序」→ 选本仓库的 `extension/` 目录。
+扩展是标准 MV3，Chrome、Microsoft Edge、以及任何 Chromium 内核浏览器都能直接用，不用改任何代码。
 
-装好后浏览器右上角会出现 🎬 图标。
+**Microsoft Edge**（推荐给日常追番的那台电脑）：
+
+1. 地址栏输入 `edge://extensions` 回车；
+2. 左下角打开「开发人员模式」；
+3. 点「加载解压缩的扩展」（Load unpacked）；
+4. 选本仓库的 `extension/` 目录。
+
+**Chrome**：`chrome://extensions` → 右上角打开「开发者模式」→「加载已解压的扩展程序」→ 选 `extension/` 目录。
+
+装好后浏览器右上角会出现 🎬 图标（可以在拼图菜单里把它钉到工具栏）。Edge 会在工具栏显示同一个图标，弹窗和 Cookie 抓取的行为与 Chrome 完全一致。
 
 ### 4. 用起来
 
@@ -105,7 +114,7 @@ npm start
 
 **提示 403 / 需要登录**
 
-视频需要登录态。先在 Chrome 里登录，再从**同一个标签页**点扩展下载（扩展会把 Cookie 和 Referer 一起带上）。有些站还会校验 IP 或限时 token，那就得在播放器打开的那几秒内点下载。
+视频需要登录态。先在浏览器（Chrome / Edge）里登录，再从**同一个标签页**点扩展下载（扩展会把 Cookie 和 Referer 一起带上）。有些站还会校验 IP 或限时 token，那就得在播放器打开的那几秒内点下载。
 
 **只探测到 720p**
 
@@ -152,7 +161,7 @@ service/            本地服务（Node 原生 http，无框架）
     queue.mjs       下载队列（并发/暂停/取消/重试 + 事件）
     server.mjs      HTTP API + SSE + 静态面板
 web/                React 19 + Vite 面板
-extension/          Chrome MV3 扩展（无构建步骤，直接加载）
+extension/          MV3 扩展（Chrome / Edge，无构建步骤，直接加载）
 scripts/            setup / make-icons / package
 tests/              单元与接口测试、本地测试台
 ```
