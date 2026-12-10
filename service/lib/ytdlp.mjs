@@ -1,9 +1,16 @@
 import fs from "node:fs";
 import path from "node:path";
+import crypto from "node:crypto";
 import { resolveYtDlp, resolveFfmpeg } from "./binaries.mjs";
 import { run } from "./proc.mjs";
 import { probeFallback, shapeFormats } from "./formats.mjs";
 import { ensureDir } from "./config.mjs";
+import {
+  sanitizeCookieHeader,
+  sanitizeHeaders,
+  sanitizeReferer,
+  validateTargetUrl,
+} from "./security.mjs";
 
 /** yt-dlp / ffmpeg 的公共参数 */
 export function commonArgs(cfg) {
@@ -27,16 +34,20 @@ export function cookieHeaderToNetscape(cookieHeader, domain) {
     if (eq <= 0) continue;
     const name = pair.slice(0, eq).trim();
     const value = pair.slice(eq + 1).trim();
+    // 换行会把一个 cookie 变成两行（等于往文件里注入条目），直接丢
+    if (!name || /[\r\n\u0000]/.test(name) || /[\r\n\u0000]/.test(value)) continue;
     const host = domain || ".local";
-    lines.push(`${host.startsWith(".") ? host : host}\tFALSE\t/\tFALSE\t0\t${name}\t${value}`);
+    lines.push(`${host}\tFALSE\t/\tFALSE\t0\t${name}\t${value}`);
   }
   return lines.join("\n") + "\n";
 }
 
 export function writeCookieFile(dir, cookieHeader, domain) {
   ensureDir(dir);
-  const file = path.join(dir, `cookies-${Date.now()}-${Math.random().toString(16).slice(2, 8)}.txt`);
-  fs.writeFileSync(file, cookieHeaderToNetscape(cookieHeader, domain), "utf8");
+  const clean = sanitizeCookieHeader(cookieHeader);
+  const file = path.join(dir, `cookies-${Date.now()}-${crypto.randomBytes(6).toString("hex")}.txt`);
+  // 0600：仅本用户可读（Windows 上由 ACL 接管，POSIX 生效）
+  fs.writeFileSync(file, cookieHeaderToNetscape(clean, domain), { encoding: "utf8", mode: 0o600 });
   return file;
 }
 
@@ -45,6 +56,12 @@ export function writeCookieFile(dir, cookieHeader, domain) {
  * 返回统一结构 { ok, title, thumbnail, duration, formats, engine, ... }
  */
 export async function probe(url, { cfg, cookieFile = null, referer = "", headers = {}, log = () => {} }) {
+  // 第二道防线：即使被别的代码路径调到，也只放行干净的 http(s) 地址
+  const checked = validateTargetUrl(url);
+  if (!checked.ok) throw new Error(checked.error);
+  const target = checked.href;
+  const safeReferer = sanitizeReferer(referer);
+  const safeHeaders = sanitizeHeaders(headers);
   const yt = resolveYtDlp();
   if (yt) {
     const args = [
@@ -52,11 +69,13 @@ export async function probe(url, { cfg, cookieFile = null, referer = "", headers
       "--dump-single-json",
       "--no-check-formats",
       ...(cookieFile ? ["--cookies", cookieFile] : []),
-      ...(referer ? ["--referer", referer] : []),
-      ...Object.entries(headers || {}).flatMap(([k, v]) =>
+      ...(safeReferer ? ["--referer", safeReferer] : []),
+      ...Object.entries(safeHeaders).flatMap(([k, v]) =>
         ["cookie", "referer", "user-agent"].includes(k.toLowerCase()) ? [] : ["--add-header", `${k}:${v}`]
       ),
-      url,
+      // `--` 终止选项解析：即便地址里混进 - 开头的内容也不会被当成开关
+      "--",
+      target,
     ];
     const r = await run(yt, args, { timeoutMs: 90000 });
     if (r.ok) {
@@ -72,7 +91,7 @@ export async function probe(url, { cfg, cookieFile = null, referer = "", headers
     }
   }
   // 兜底
-  return probeFallback(url, { headers, referer });
+  return probeFallback(target, { headers: safeHeaders, referer: safeReferer });
 }
 
 function normalizeInfo(info, shaped) {
@@ -101,6 +120,11 @@ function normalizeInfo(info, shaped) {
 export async function download({ url, cfg, maxHeight, formatId = null, cookieFile = null, referer = "", headers = {}, formatExpr = null, onProgress, onLog, signal }) {
   const yt = resolveYtDlp();
   if (!yt) throw new Error("yt-dlp 不可用，请先运行 npm run setup");
+  const checked = validateTargetUrl(url);
+  if (!checked.ok) throw new Error(checked.error);
+  const target = checked.href;
+  const safeReferer = sanitizeReferer(referer);
+  const safeHeaders = sanitizeHeaders(headers);
   ensureDir(cfg.downloadDir);
 
   const fmt = formatExpr || formatSelector({ maxHeight, formatId, container: cfg.container });
@@ -117,11 +141,12 @@ export async function download({ url, cfg, maxHeight, formatId = null, cookieFil
     "-o", path.join(cfg.downloadDir, "%(title).180B [%(id)s].%(ext)s"),
     "--windows-filenames",
     ...(cookieFile ? ["--cookies", cookieFile] : []),
-    ...(referer ? ["--referer", referer] : []),
-    ...Object.entries(headers || {}).flatMap(([k, v]) =>
+    ...(safeReferer ? ["--referer", safeReferer] : []),
+    ...Object.entries(safeHeaders).flatMap(([k, v]) =>
       ["cookie", "referer", "user-agent"].includes(k.toLowerCase()) ? [] : ["--add-header", `${k}:${v}`]
     ),
-    url,
+    "--",
+    target,
   ];
 
   const progress = { stage: "downloading", percent: 0, bytes: null, totalBytes: null, speed: null, eta: null };

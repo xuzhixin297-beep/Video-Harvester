@@ -5,6 +5,9 @@
   "description": "把当前页面里的视频交给本地 Video Harvester 面板，以最高清晰度（1080p 等）下载到电脑。",
   "permissions": ["activeTab", "tabs", "storage", "scripting", "webRequest", "cookies"],
   "host_permissions": ["<all_urls>"],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+  },
   "background": {
     "service_worker": "background.js",
     "type": "module"

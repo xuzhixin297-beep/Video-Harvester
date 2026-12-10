@@ -11,21 +11,40 @@ import {
 import { binaryVersions, ensureBinaries, resolveFfmpeg, resolveYtDlp } from "./binaries.mjs";
 import { loadConfig, writeLocalConfig, isWritableDir, WEB_DIST, ensureDir } from "./config.mjs";
 import { humanizeError } from "./queue.mjs";
+import {
+  RateLimiter,
+  applySecurityHeaders,
+  checkOpenTarget,
+  hostAllowed,
+  originAllowed,
+  sanitizeCookieHeader,
+  sanitizeHeaders,
+  sanitizeProxy,
+  sanitizeReferer,
+  validateDownloadDir,
+  validateTargetUrl,
+  PANEL_CSP,
+} from "./security.mjs";
 
 const EXTENSION_NOTES = {
   "localhost": "本地面板",
   "video-harvester": "Video Harvester 扩展",
 };
 
-function cors(res) {
-  res.setHeader("access-control-allow-origin", "*");
+function applyCors(req, res, cfg) {
+  // 只有当来源是本面板或本扩展时才回 CORS 头；网页拿不到响应，也就读不走数据
+  const origin = req.headers.origin;
+  if (!origin || !originAllowed(origin, cfg)) return;
+  res.setHeader("access-control-allow-origin", origin);
+  res.setHeader("vary", "origin");
   res.setHeader("access-control-allow-methods", "GET,POST,DELETE,OPTIONS");
-  res.setHeader("access-control-allow-headers", "content-type,x-vh-token");
+  res.setHeader("access-control-allow-headers", "content-type");
   res.setHeader("access-control-max-age", "86400");
 }
 
 function json(res, status, body) {
   const data = JSON.stringify(body);
+  applySecurityHeaders(res, { api: true });
   res.writeHead(status, {
     "content-type": "application/json; charset=utf-8",
     "content-length": Buffer.byteLength(data),
@@ -33,7 +52,7 @@ function json(res, status, body) {
   res.end(data);
 }
 
-function readBody(req, limit = 2 * 1024 * 1024) {
+function readBody(req, limit = 256 * 1024) {
   return new Promise((resolve, reject) => {
     let size = 0;
     const chunks = [];
@@ -49,6 +68,51 @@ function readBody(req, limit = 2 * 1024 * 1024) {
     req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
     req.on("error", reject);
   });
+}
+
+async function readJson(req) {
+  const text = await readBody(req);
+  if (!text.trim()) return {};
+  try {
+    const value = JSON.parse(text);
+    if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("not object");
+    return value;
+  } catch {
+    const err = new Error("请求体不是合法 JSON 对象");
+    err.statusCode = 400;
+    throw err;
+  }
+}
+
+const PROBE_CACHE_MAX = 50;
+const PROBE_CACHE_TTL = 30 * 60 * 1000;
+
+function trimProbeCache(cache) {
+  const now = Date.now();
+  for (const [key, entry] of cache) {
+    if (now - entry.at > PROBE_CACHE_TTL) cache.delete(key);
+  }
+  while (cache.size > PROBE_CACHE_MAX) {
+    cache.delete(cache.keys().next().value);
+  }
+}
+
+/** 进程被强杀时可能残留带 Cookie 的临时文件，启动时清掉 6 小时前的 */
+function cleanupStaleCookieFiles(cfg, log = () => {}) {
+  try {
+    const dir = path.join(cfg.downloadDir, ".parts");
+    if (!fs.existsSync(dir)) return;
+    const cutoff = Date.now() - 6 * 3600_000;
+    for (const name of fs.readdirSync(dir)) {
+      if (!/^cookies-.*\.txt$/.test(name)) continue;
+      const full = path.join(dir, name);
+      try {
+        if (fs.statSync(full).mtimeMs < cutoff) fs.unlinkSync(full);
+      } catch {}
+    }
+  } catch (err) {
+    log(`清理过期 Cookie 临时文件失败：${err.message}`);
+  }
 }
 
 function parseMultipart(text, boundary) {
@@ -76,6 +140,14 @@ export async function createServer({ overrides = {}, log = () => {} } = {}) {
   const { DownloadQueue } = await import("./queue.mjs");
   const queue = new DownloadQueue(cfg, { log });
 
+  const probeLimiter = new RateLimiter({ limit: 20, windowMs: 60_000 });
+  const writeLimiter = new RateLimiter({ limit: 120, windowMs: 60_000 });
+  cleanupStaleCookieFiles(cfg, log);
+  log("安全边界：只接受本机 Host；带 Origin 的请求必须是本面板或本扩展；写接口要求 application/json。");
+  if (cfg.host && !["127.0.0.1", "localhost", "::1"].includes(String(cfg.host))) {
+    log(`⚠ 当前监听 ${cfg.host}（非回环），同网段的设备可能访问到面板，请确认这是你想要的。`);
+  }
+
   // SSE 客户端
   const sseClients = new Set();
   const send = (res, event, data) => {
@@ -97,10 +169,16 @@ export async function createServer({ overrides = {}, log = () => {} } = {}) {
     const route = url.pathname.replace(/^\/api/, "") || "/";
     const method = req.method || "GET";
 
-    if (method === "OPTIONS") {
-      cors(res);
-      res.writeHead(204);
-      return res.end();
+    // 写操作必须 application/json：网页的跨站 simple request 发不出这个类型，
+    // 一旦带它就会触发 preflight，而 preflight 已被 Origin 白名单挡掉。
+    if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS") {
+      const ct = String(req.headers["content-type"] || "");
+      if (!/^application\/json\b/i.test(ct)) {
+        return json(res, 415, { error: "写接口只接受 application/json" });
+      }
+      if (!writeLimiter.take(req.socket?.remoteAddress || "local")) {
+        return json(res, 429, { error: "操作太频繁，请稍后再试" });
+      }
     }
 
     if (route === "/health" && method === "GET") {
@@ -131,18 +209,31 @@ export async function createServer({ overrides = {}, log = () => {} } = {}) {
       return json(res, 200, cfg);
     }
     if (route === "/config" && method === "POST") {
-      const body = JSON.parse((await readBody(req)) || "{}");
+      const body = await readJson(req);
       const allowed = ["downloadDir", "defaultMaxHeight", "concurrency", "networkProxy", "container", "preferCodec"];
       const patch = {};
       for (const key of allowed) if (key in body) patch[key] = body[key];
       if (patch.concurrency) patch.concurrency = Math.max(1, Math.min(8, Number(patch.concurrency)));
       if (patch.defaultMaxHeight) patch.defaultMaxHeight = parseMaxHeight(patch.defaultMaxHeight, 1080);
-      if (patch.downloadDir) {
-        const abs = path.isAbsolute(patch.downloadDir)
-          ? patch.downloadDir
-          : path.resolve(cfg.downloadDir, "..", patch.downloadDir);
-        if (!isWritableDir(abs)) return json(res, 400, { error: `目录不可写：${abs}` });
-        patch.downloadDir = abs;
+      if (patch.container !== undefined && !["mp4", "mkv", "webm"].includes(patch.container)) {
+        return json(res, 400, { error: "容器只支持 mp4 / mkv / webm" });
+      }
+      if (patch.networkProxy !== undefined) {
+        try {
+          patch.networkProxy = sanitizeProxy(patch.networkProxy);
+        } catch (err) {
+          return json(res, 400, { error: err.message });
+        }
+      }
+      if (patch.downloadDir !== undefined) {
+        const dirCheck = validateDownloadDir(patch.downloadDir, cfg);
+        if (!dirCheck.ok) return json(res, 400, { error: dirCheck.error });
+        if (!isWritableDir(dirCheck.path)) return json(res, 400, { error: `目录不可写：${dirCheck.path}` });
+        const old = cfg.downloadDir;
+        patch.downloadDir = dirCheck.path;
+        cfg.downloadDir = dirCheck.path;
+        ensureDir(cfg.downloadDir);
+        log(`下载目录：${old} → ${cfg.downloadDir}`);
       }
       writeLocalConfig(patch);
       return json(res, 200, { ok: true, patch });
@@ -150,15 +241,20 @@ export async function createServer({ overrides = {}, log = () => {} } = {}) {
 
     // 解析视频信息
     if (route === "/probe" && method === "POST") {
-      const body = JSON.parse((await readBody(req)) || "{}");
-      const target = String(body.url || "").trim();
-      if (!/^https?:\/\//i.test(target)) return json(res, 400, { error: "请输入以 http(s):// 开头的视频地址" });
-      const referer = body.referer || "";
-      const headers = body.headers || {};
+      const body = await readJson(req);
+      const checked = validateTargetUrl(body.url);
+      if (!checked.ok) return json(res, 400, { error: checked.error });
+      if (!probeLimiter.take(req.socket?.remoteAddress || "local")) {
+        return json(res, 429, { error: "探测太频繁，歇一分钟再试" });
+      }
+      const target = checked.href;
+      const referer = sanitizeReferer(body.referer);
+      const headers = sanitizeHeaders(body.headers);
+      const cookies = sanitizeCookieHeader(body.cookies);
       let cookieFile = null;
       const tmpDir = path.join(cfg.downloadDir, ".parts");
       try {
-        if (body.cookies) cookieFile = writeCookieFile(tmpDir, body.cookies, new URL(target).hostname);
+        if (cookies) cookieFile = writeCookieFile(tmpDir, cookies, new URL(target).hostname);
       } catch {}
       try {
         const info = await probe(target, { cfg, cookieFile, referer, headers, log });
@@ -179,6 +275,7 @@ export async function createServer({ overrides = {}, log = () => {} } = {}) {
           defaultMaxHeight: cfg.defaultMaxHeight,
         };
         probeCache.set(target, { at: Date.now(), payload });
+        trimProbeCache(probeCache);
         return json(res, 200, payload);
       } catch (err) {
         const hint = /Unsupported URL|could not find any|Unable to extract/i.test(String(err?.message))
@@ -199,18 +296,19 @@ export async function createServer({ overrides = {}, log = () => {} } = {}) {
 
     // 新建下载
     if (route === "/download" && method === "POST") {
-      const body = JSON.parse((await readBody(req)) || "{}");
-      if (!/^https?:\/\//i.test(String(body.url || ""))) return json(res, 400, { error: "视频地址无效" });
+      const body = await readJson(req);
+      const checked = validateTargetUrl(body.url);
+      if (!checked.ok) return json(res, 400, { error: checked.error });
       const job = queue.enqueue({
-        url: body.url,
-        title: body.title,
-        thumbnail: body.thumbnail,
-        webpageUrl: body.webpageUrl,
+        url: checked.href,
+        title: String(body.title || "").slice(0, 300),
+        thumbnail: sanitizeReferer(body.thumbnail) || null,
+        webpageUrl: sanitizeReferer(body.webpageUrl) || null,
         maxHeight: body.maxHeight === null ? null : parseMaxHeight(body.maxHeight, cfg.defaultMaxHeight),
-        formatId: body.formatId || null,
-        referer: body.referer || "",
-        headers: body.headers || {},
-        cookies: body.cookies || "",
+        formatId: body.formatId ? String(body.formatId).replace(/[\r\n\u0000]/g, "").slice(0, 300) : null,
+        referer: sanitizeReferer(body.referer),
+        headers: sanitizeHeaders(body.headers),
+        cookies: sanitizeCookieHeader(body.cookies),
       });
       return json(res, 200, { ok: true, job });
     }
@@ -219,7 +317,7 @@ export async function createServer({ overrides = {}, log = () => {} } = {}) {
       return json(res, 200, { jobs: queue.list(), stats: queue.stats() });
     }
     if (route === "/jobs/clear" && method === "POST") {
-      const body = JSON.parse((await readBody(req)) || "{}");
+      const body = await readJson(req);
       if (body.finishedOnly === false) {
         for (const job of queue.list()) queue.remove(job.id);
       } else {
@@ -242,19 +340,25 @@ export async function createServer({ overrides = {}, log = () => {} } = {}) {
       if (action === "open" && method === "POST") {
         const job = queue.get(id);
         if (!job?.filePath) return json(res, 404, { error: "文件还不存在" });
-        return json(res, 200, await openPath(job.filePath));
+        const check = checkOpenTarget(cfg.downloadDir, job.filePath);
+        if (!check.ok) return json(res, 403, { error: check.error });
+        return json(res, 200, await openPath(check.path));
       }
       if (action === "reveal" && method === "POST") {
         const job = queue.get(id);
         const target = job?.filePath ? path.dirname(job.filePath) : cfg.downloadDir;
-        return json(res, 200, await openPath(target));
+        const check = checkOpenTarget(cfg.downloadDir, target);
+        if (!check.ok) return json(res, 403, { error: check.error });
+        return json(res, 200, await openPath(check.path));
       }
       const job = queue.get(id);
       return json(res, job ? 200 : 404, job ? { job } : { error: "任务不存在" });
     }
 
     if (route === "/open-dir" && method === "POST") {
-      return json(res, 200, await openPath(cfg.downloadDir));
+      const check = checkOpenTarget(cfg.downloadDir, cfg.downloadDir);
+      if (!check.ok) return json(res, 403, { error: check.error });
+      return json(res, 200, await openPath(check.path));
     }
 
     // 队列控制
@@ -281,7 +385,6 @@ export async function createServer({ overrides = {}, log = () => {} } = {}) {
 
     // SSE 实时事件
     if (route === "/events" && method === "GET") {
-      cors(res);
       res.writeHead(200, {
         "content-type": "text/event-stream; charset=utf-8",
         "cache-control": "no-cache",
@@ -306,15 +409,41 @@ export async function createServer({ overrides = {}, log = () => {} } = {}) {
   };
 
   const server = http.createServer(async (req, res) => {
-    const url = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
-    cors(res);
-    if (url.pathname.startsWith("/api/")) {
+    // 闸门一：Host 必须是本机地址（挡 DNS rebinding）
+    if (!hostAllowed(req.headers.host, cfg)) {
+      res.writeHead(403, { "content-type": "text/plain; charset=utf-8" });
+      return res.end("forbidden: unexpected host");
+    }
+    // 闸门二：带 Origin 的请求只能来自本面板/本扩展（挡网页 CSRF 与跨站读数据）
+    if (!originAllowed(req.headers.origin, cfg)) {
+      res.writeHead(403, { "content-type": "text/plain; charset=utf-8" });
+      return res.end("forbidden: unexpected origin");
+    }
+    let url;
+    try {
+      url = new URL(req.url || "/", "http://localhost");
+    } catch {
+      res.writeHead(400, { "content-type": "text/plain; charset=utf-8" });
+      return res.end("bad request");
+    }
+    const isApi = url.pathname.startsWith("/api/");
+    applySecurityHeaders(res, { api: isApi });
+    applyCors(req, res, cfg);
+    if (req.method === "OPTIONS") {
+      res.writeHead(204);
+      return res.end();
+    }
+    if (isApi) {
       try {
         await api(req, res, url);
       } catch (err) {
-        log(`API 错误：${err?.message || err}`);
-        if (!res.headersSent) json(res, 500, { error: humanizeError(err?.message || String(err)) });
-        else res.end();
+        const status = err?.statusCode || 500;
+        if (status >= 500) log(`API 错误：${err?.message || err}`);
+        if (!res.headersSent) {
+          json(res, status, {
+            error: status === 500 ? humanizeError(err?.message || String(err)) : String(err?.message || err),
+          });
+        } else res.end();
       }
       return;
     }
@@ -323,9 +452,20 @@ export async function createServer({ overrides = {}, log = () => {} } = {}) {
 
   function serveStatic(req, res, url) {
     const dist = WEB_DIST;
-    const rel = decodeURIComponent(url.pathname);
-    let file = path.join(dist, rel === "/" ? "index.html" : rel);
-    if (!file.startsWith(dist)) {
+    let rel;
+    try {
+      rel = decodeURIComponent(url.pathname);
+    } catch {
+      res.writeHead(400, { "content-type": "text/plain; charset=utf-8" });
+      return res.end("bad request");
+    }
+    if (rel.includes("\u0000")) {
+      res.writeHead(400, { "content-type": "text/plain; charset=utf-8" });
+      return res.end("bad request");
+    }
+    let file = path.resolve(dist, rel === "/" ? "index.html" : "." + rel);
+    const relFromDist = path.relative(dist, file);
+    if (relFromDist.startsWith("..") || path.isAbsolute(relFromDist)) {
       res.writeHead(403);
       return res.end("forbidden");
     }
@@ -333,7 +473,7 @@ export async function createServer({ overrides = {}, log = () => {} } = {}) {
       file = path.join(dist, "index.html"); // SPA 回退
     }
     if (!fs.existsSync(file)) {
-      res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": PANEL_CSP });
       return res.end(
         `<!doctype html><meta charset="utf-8"><title>Video Harvester</title>
         <body style="font:16px/1.7 system-ui;background:#101014;color:#e8e8ee;padding:40px;max-width:720px;margin:auto">
@@ -354,10 +494,12 @@ export async function createServer({ overrides = {}, log = () => {} } = {}) {
       ".webmanifest": "application/manifest+json",
       ".woff2": "font/woff2",
     };
-    res.writeHead(200, {
+    const headers = {
       "content-type": types[ext] || "application/octet-stream",
       "cache-control": ext === ".html" ? "no-store" : "public, max-age=3600",
-    });
+    };
+    if (ext === ".html") headers["content-security-policy"] = PANEL_CSP;
+    res.writeHead(200, headers);
     fs.createReadStream(file).pipe(res);
   }
 

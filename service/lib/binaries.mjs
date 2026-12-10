@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
+import crypto from "node:crypto";
 import https from "node:https";
 import http from "node:http";
 import { VENDOR_DIR, ensureDir } from "./config.mjs";
@@ -112,6 +113,75 @@ const download = (url, dest, headers = {}) =>
     req.setTimeout(180000, () => req.destroy(new Error("download timeout")));
   });
 
+const httpGetText = (url, headers = {}) =>
+  new Promise((resolve, reject) => {
+    const mod = url.startsWith("https") ? https : http;
+    const req = mod.get(url, { headers: { "user-agent": "video-harvester", ...headers } }, (res) => {
+      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+        res.resume();
+        return httpGetText(res.headers.location, headers).then(resolve, reject);
+      }
+      if (res.statusCode !== 200) {
+        res.resume();
+        return reject(new Error(`HTTP ${res.statusCode} for ${url}`));
+      }
+      let data = "";
+      res.setEncoding("utf8");
+      res.on("data", (c) => (data += c));
+      res.on("end", () => resolve(data));
+    });
+    req.on("error", reject);
+    req.setTimeout(30000, () => req.destroy(new Error("timeout")));
+  });
+
+function sha256File(file) {
+  return new Promise((resolve, reject) => {
+    const hash = crypto.createHash("sha256");
+    fs.createReadStream(file)
+      .on("data", (c) => hash.update(c))
+      .on("end", () => resolve(hash.digest("hex")))
+      .on("error", reject);
+  });
+}
+
+/**
+ * 用发布页自带的 SHA2-256SUMS 校验刚下载的二进制。
+ * 这是防「下载通道被劫持/被投毒」的最后一道闸：哈希对不上就删掉重来。
+ * 校验清单拿不到时只警告、不阻断（离线/镜像场景）。
+ */
+async function verifyReleaseAsset(release, assetName, dest, log = () => {}) {
+  if (process.env.VH_SKIP_CHECKSUM === "1") return;
+  try {
+    const sumsAsset = (release.assets || []).find((a) => a.name === "SHA2-256SUMS");
+    if (!sumsAsset) {
+      log("发布页没有 SHA2-256SUMS，跳过哈希校验");
+      return;
+    }
+    const text = await httpGetText(
+      `https://api.github.com/repos/yt-dlp/yt-dlp/releases/assets/${sumsAsset.id}`,
+      { accept: "application/octet-stream" },
+    );
+    const line = text
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .find((l) => l.endsWith(`  ${assetName}`) || l.endsWith(` *${assetName}`));
+    if (!line) {
+      log(`校验清单里没有 ${assetName}，跳过哈希校验`);
+      return;
+    }
+    const expected = line.split(/\s+/)[0].toLowerCase();
+    const actual = await sha256File(dest);
+    if (actual !== expected) {
+      try { fs.unlinkSync(dest); } catch {}
+      throw new Error(`${assetName} 的 SHA256 与官方发布不符（可能下载通道被篡改），已删除，请重试`);
+    }
+    log(`${assetName} SHA256 校验通过`);
+  } catch (err) {
+    if (/SHA256 与官方发布不符/.test(String(err.message))) throw err;
+    log(`跳过哈希校验：${err.message}`);
+  }
+}
+
 export async function binaryVersions() {
   const ytdlp = resolveYtDlp();
   const ff = resolveFfmpeg();
@@ -143,9 +213,33 @@ export async function installYtDlp(log = () => {}) {
     paths.ytdlp,
     { accept: "application/octet-stream" }
   );
+  await verifyReleaseAsset(release, asset.name, paths.ytdlp, log);
   if (process.platform !== "win32") fs.chmodSync(paths.ytdlp, 0o755);
   invalidateBinaryCache();
   return paths.ytdlp;
+}
+
+/** gyan.dev 的 ffmpeg 包自带 .sha256 旁路文件；拿得到就校验，拿不到只警告 */
+async function verifyFfmpegZip(zipPath, log = () => {}) {
+  if (process.env.VH_SKIP_CHECKSUM === "1") return;
+  const url = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip.sha256";
+  try {
+    const text = (await httpGetText(url)).trim();
+    const expected = (text.match(/[0-9a-fA-F]{64}/) || [""])[0].toLowerCase();
+    if (!expected) {
+      log("ffmpeg 校验文件格式不认识，跳过哈希校验");
+      return;
+    }
+    const actual = await sha256File(zipPath);
+    if (actual !== expected) {
+      try { fs.unlinkSync(zipPath); } catch {}
+      throw new Error("ffmpeg 压缩包 SHA256 与官方发布不符（可能下载通道被篡改），已删除，请重试");
+    }
+    log("ffmpeg 压缩包 SHA256 校验通过");
+  } catch (err) {
+    if (/SHA256 与官方发布不符/.test(String(err.message))) throw err;
+    log(`跳过 ffmpeg 哈希校验：${err.message}`);
+  }
 }
 
 /**
@@ -160,6 +254,7 @@ export async function installFfmpeg(log = () => {}) {
   const zip = path.join(os.tmpdir(), "video-harvester-ffmpeg.zip");
   log("下载 ffmpeg essentials …");
   await download("https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip", zip);
+  await verifyFfmpegZip(zip, log);
   log("解压 ffmpeg …");
   const tmpDir = path.join(os.tmpdir(), `vh-ffmpeg-${Date.now()}`);
   ensureDir(tmpDir);

@@ -212,6 +212,54 @@ HLS 是分片下载，进度条对"总大小未知"的流是估算值。慢一�
 
 ---
 
+## 安全边界与防护
+
+这个工具的定位是「只抓我自己有权看的视频」，所以安全设计的目标很具体：**你在正经站看动画时，别让不正经站反过来摸到你的电脑。**
+
+### 威胁模型（它防的是什么）
+
+| 威胁 | 说明 |
+| --- | --- |
+| 恶意网页 CSRF | 你开着一个恶意页面，它偷偷向 `127.0.0.1:9527` 发请求，想改你的下载目录、让工具去下载它指定的文件、或读取你的任务列表 |
+| DNS rebinding | 恶意域名解析到 `127.0.0.1`，绕过"只监听本机"的假设，把面板当成普通网站访问 |
+| 供应链投毒 | 首次启动要下载 yt-dlp / ffmpeg，如果下载通道被劫持，二进制就可能被换掉 |
+| 路径逃逸 | 通过 `open` / `reveal` / 下载目录配置，让工具去打开或写入系统目录、启动文件夹、网络共享 |
+
+它**不防**的：你亲手把可疑的 Cookie/URL 交给它、你访问的站点本身给你下木马（那是浏览器和杀软的事）、以及任何需要管理员权限的恶意软件。
+
+### 已实现的防护
+
+- **Host 校验**：只接受 `127.0.0.1` / `localhost` / `::1` 的 Host 头，`evil.com` 解析到本机也会被 403（挡 DNS rebinding）。
+- **Origin 白名单**：带 Origin 的请求只放行本面板（回环地址任意端口）和 `chrome-extension://`；网页的 Origin 改不了，跨站读/写直接 403。
+- **写接口强制 `application/json`**：跨站 simple request 发不出这个 Content-Type，要 preflight 就会被上一条挡掉；同时每次写操作限流（120 次/分钟）。
+- **CORS 收口**：不再无脑 `access-control-allow-origin: *`，只对白名单 Origin 回显，`/api/config`、`/api/jobs` 这类信息不再能被任意网页跨站读取。
+- **输入清洗**：URL 只允许 http(s)、禁止 `-` 开头和空白/控制符、禁止带账号密码；请求头白名单 + 禁 hop-by-hop 头；Cookie 清掉换行（防止往 netscape 文件里注入条目）；`yt-dlp` 参数用数组传递并以 `--` 终止，杜绝参数注入。
+- **路径收口**：`open` / `reveal` / `open-dir` 只能操作下载目录内的真实文件（挡 UNC 路径和目录逃逸）；下载目录不允许设成系统目录、启动文件夹、网络路径。
+- **资源保护**：探测接口 20 次/分钟、请求体 ≤256 KB、探测缓存上限 50 条（30 分钟过期）、启动时清理 6 小时前的临时 Cookie 文件（cookie 文件权限 0600、随机文件名）。
+- **供应链校验**：yt-dlp 下载后对照官方 `SHA2-256SUMS` 校验 SHA256，不符即删除并报错；ffmpeg 拿得到 `.sha256` 就校验，拿不到只警告（`VH_SKIP_CHECKSUM=1` 可显式跳过）。
+- **面板与扩展自身**：面板响应带严格 CSP（`script-src 'self'`、`object-src 'none'`、`frame-ancestors 'none'`）与 `nosniff`；扩展 manifest 限制 `script-src 'self'`；缩略图加载带 `referrerPolicy="no-referrer"`，不给第三方站送 Referer。
+
+### 你可以自己检查
+
+```powershell
+npm test   # 含 tests/security.test.mjs：Host/Origin/Content-Type 三道闸、目录校验、注入清洗
+```
+
+```powershell
+# 1) 伪造 Host（模拟 DNS rebinding）→ 应 403
+curl.exe -s -o NUL -w "%{http_code}`n" -H "Host: evil.example" http://127.0.0.1:9527/api/health
+
+# 2) 伪造 Origin（模拟恶意网页跨站读）→ 应 403
+curl.exe -s -o NUL -w "%{http_code}`n" -H "Origin: https://evil.example" http://127.0.0.1:9527/api/jobs
+
+# 3) 不带 JSON Content-Type 的写请求 → 应 415
+curl.exe -s -o NUL -w "%{http_code}`n" -X POST -H "Content-Type: text/plain" --data "{}" http://127.0.0.1:9527/api/config
+```
+
+三条都不是 `200`，就说明闸门在工作。
+
+---
+
 ## 开发
 
 ```powershell
@@ -234,6 +282,7 @@ service/            本地服务（Node 原生 http，无框架）
     formats.mjs     格式解析、去重、选择器、m3u8 master 解析
     ytdlp.mjs       yt-dlp 调用、Cookie 转换、进度解析
     queue.mjs       下载队列（并发/暂停/取消/重试 + 事件）
+    security.mjs    Host/Origin/CORS/URL/头/Cookie/路径/目录校验与限流
     server.mjs      HTTP API + SSE + 静态面板
 web/                React 19 + Vite 面板
 extension/          MV3 扩展（Chrome / Edge，无构建步骤，直接加载）
@@ -241,7 +290,7 @@ scripts/            setup / make-icons / package
 tests/              单元与接口测试、本地测试台
 ```
 
-API 一览（全部 JSON，CORS 放开给扩展用）：
+API 一览（全部 JSON；CORS 只对面板/扩展回显，带 Origin 的网页请求一律 403）：
 
 ```
 GET  /api/health             版本、路径、目录可写性
