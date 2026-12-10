@@ -1,0 +1,21 @@
+{
+  "manifest_version": 3,
+  "name": "Video Harvester",
+  "version": "0.1.0",
+  "description": "把当前页面里的视频交给本地 Video Harvester 面板，以最高清晰度（1080p 等）下载到电脑。",
+  "permissions": ["activeTab", "tabs", "storage", "scripting", "webRequest", "cookies"],
+  "host_permissions": ["<all_urls>"],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "Video Harvester",
+    "default_popup": "popup.html"
+  },
+  "icons": {
+    "16": "icon16.png",
+    "48": "icon48.png",
+    "128": "icon128.png"
+  }
+}

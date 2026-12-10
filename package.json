@@ -1,0 +1,24 @@
+{
+  "name": "video-harvester",
+  "version": "0.1.0",
+  "private": true,
+  "description": "抓到浏览器里正在播的任何视频：本地服务 + Chrome 扩展 + 下载面板，输出高码率 1080p+ 文件。",
+  "type": "module",
+  "workspaces": [
+    "web"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "setup": "node scripts/setup.mjs",
+    "start": "node service/cli.mjs",
+    "dev": "node --watch service/cli.mjs",
+    "probe": "node service/probe.mjs",
+    "bench": "node tests/bench.mjs",
+    "build:web": "npm --prefix web run build",
+    "package": "node scripts/package.mjs",
+    "test": "node --test \"tests/*.test.mjs\""
+  },
+  "dependencies": {}
+}

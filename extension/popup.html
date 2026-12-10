@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <header class="head">
+      <div class="logo">🎣</div>
+      <div class="head-text">
+        <strong>Video Harvester</strong>
+        <span id="status" class="status status-checking">正在寻找本地服务…</span>
+      </div>
+      <button id="openPanel" class="icon-btn" title="打开完整面板">↗</button>
+    </header>
+
+    <main id="main" class="main">
+      <div id="setup" class="setup hidden">
+        <p>本地服务没有响应。</p>
+        <ol>
+          <li>在项目目录运行 <code>npm start</code></li>
+          <li>确认终端打印出 <code>http://127.0.0.1:9527</code></li>
+          <li>回来点下面的重试</li>
+        </ol>
+        <button id="retry" class="btn btn-primary">重试连接</button>
+      </div>
+
+      <section id="pageSection" class="section hidden">
+        <h2 class="section-title">当前页面</h2>
+        <div id="pageCard" class="page-card"></div>
+        <div id="qualityRow" class="quality-row"></div>
+        <p id="pageHint" class="hint"></p>
+      </section>
+
+      <section id="mediaSection" class="section hidden">
+        <h2 class="section-title">
+          检测到的视频流 <span id="mediaCount" class="pill">0</span>
+        </h2>
+        <ul id="mediaList" class="media-list"></ul>
+        <p id="mediaHint" class="hint">播放器开始播放后，这里会出现真正的视频文件地址；页面解析失败时用它们兜底。</p>
+      </section>
+
+      <p id="error" class="error hidden"></p>
+    </main>
+
+    <footer class="foot">
+      <span id="baseLabel" class="muted">—</span>
+      <span class="muted">v0.1.0</span>
+    </footer>
+
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>

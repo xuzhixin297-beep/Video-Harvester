@@ -1,0 +1,37 @@
+node_modules/
+web/node_modules/
+
+# 面板构建产物
+dist/
+web/dist/
+
+# 下载的视频（本地保留目录，不上传）
+downloads/*
+!downloads/.gitkeep
+
+# setup 脚本自动下载的引擎二进制，体积大、平台相关，不入库
+vendor/yt-dlp.exe
+vendor/yt-dlp
+vendor/*.zip
+vendor/*.dll
+vendor/ffmpeg/
+
+# 本地测试台生成的媒体
+bench/media/
+
+# 本地配置（下载目录、代理等机器相关设置）
+config.local.json
+
+# 打包产物
+release/
+*.tgz
+
+# 临时与日志
+.tmp/
+tmp/
+_scratch/
+*.log
+
+# 系统垃圾
+.DS_Store
+Thumbs.db

@@ -1,0 +1,12 @@
+{
+  "host": "127.0.0.1",
+  "port": 9527,
+  "downloadDir": "downloads",
+  "concurrency": 2,
+  "defaultMaxHeight": 1080,
+  "preferCodec": "avc1",
+  "container": "mp4",
+  "extraYtDlpArgs": [],
+  "autoDownloadBinaries": true,
+  "networkProxy": ""
+}
