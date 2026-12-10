@@ -97,3 +97,13 @@ test("humanizeError 对未知错误保留原文尾部", () => {
   assert.equal(humanizeError(long).length, 500);
   assert.equal(humanizeError("some strange failure"), "some strange failure");
 });
+
+test("humanizeError 认识 DNS / 连接失败", () => {
+  assert.match(
+    humanizeError(
+      "HTTPSConnection(host='example.invalid', port=443): Failed to resolve 'example.invalid' ([Errno 11001] getaddrinfo failed)",
+    ),
+    /域名解析失败/,
+  );
+  assert.match(humanizeError("Connection reset by peer"), /网络连接被中断/);
+});

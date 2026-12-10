@@ -248,6 +248,12 @@ export function humanizeError(text = "") {
     return "服务器拒绝访问（403）。常见原因：需要登录 Cookie、防盗链 Referer 不对、或 IP 被限制。请在扩展里带上 Cookie 重试。";
   }
   if (/HTTP Error 404/i.test(t)) return "视频地址失效（404），可能已下架或链接需要重新从页面获取。";
+  if (/Failed to resolve|getaddrinfo|name or service not known|NameResolutionError|nodename nor servname/i.test(t)) {
+    return "域名解析失败（DNS）：找不到站点的 IP。检查网络/代理是否正常，或该站点是否已失效。";
+  }
+  if (/Connection reset|Connection refused|SSLError|Tunnel connection failed|TLS/i.test(t)) {
+    return "网络连接被中断（被重置或被拒绝）。多半是代理/VPN 或站点风控，换个线路或稍后重试。";
+  }
   if (/Unsupported URL/i.test(t)) return "这个站点 yt-dlp 还不认识。用扩展的“发送当前页”功能，它会自动抓取页面里的视频流地址。";
   if (/Sign in|login|authentication|premium|members/i.test(t)) return "需要登录或会员权限。请在浏览器登录后，用扩展带上 Cookie 发送。";
   if (/geo|country|blocked/i.test(t)) return "该视频有地区限制。";

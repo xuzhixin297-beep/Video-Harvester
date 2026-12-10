@@ -19,6 +19,11 @@ vendor/ffmpeg/
 # 本地测试台生成的媒体
 bench/media/
 
+# 无头浏览器/调试残留
+bench/chrome-profile*/
+bench/dom.html
+bench/*.png
+
 # 本地配置（下载目录、代理等机器相关设置）
 config.local.json
 

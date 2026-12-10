@@ -10,12 +10,20 @@ const version = pkg.version;
 const outDir = path.join(ROOT, "release");
 fs.mkdirSync(outDir, { recursive: true });
 
-// 1. 面板：确保 web/dist 是新的
+// 1. 面板：确保 web/dist 是新的（直接调 vite，绕开 Windows 上 npm.cmd 的 PATH 坑）
 console.log("▶ 构建面板…");
-execFileSync("npm", ["--prefix", path.join(ROOT, "web"), "run", "build"], {
-  stdio: "inherit",
-  shell: true,
-});
+const viteBin = path.join(ROOT, "node_modules", "vite", "bin", "vite.js");
+if (fs.existsSync(viteBin)) {
+  execFileSync(process.execPath, [viteBin, "build"], {
+    cwd: path.join(ROOT, "web"),
+    stdio: "inherit",
+  });
+} else {
+  execFileSync(process.execPath, [path.join(ROOT, "web", "node_modules", "vite", "bin", "vite.js"), "build"], {
+    cwd: path.join(ROOT, "web"),
+    stdio: "inherit",
+  });
+}
 
 // 2. 扩展 zip
 const extDir = path.join(ROOT, "extension");
