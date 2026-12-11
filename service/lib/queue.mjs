@@ -275,7 +275,10 @@ export function humanizeError(text = "") {
   if (/Connection reset|Connection refused|SSLError|Tunnel connection failed|TLS/i.test(t)) {
     return "网络连接被中断（被重置或被拒绝）。多半是代理/VPN 或站点风控，换个线路或稍后重试。";
   }
-  if (/Unsupported URL/i.test(t)) return "这个站点 yt-dlp 还不认识。用扩展的“发送当前页”功能，它会自动抓取页面里的视频流地址。";
+  if (/这个播放页里没有找到可下载的媒体流/.test(t)) return t;
+  if (/Unsupported URL/i.test(t)) {
+    return "这个站点 yt-dlp 还不认识。新版会先抓播放页、从脚本/iframe 里找 m3u8 再下载；如果还不行，可在浏览器按 F12 → 网络(Network) → 筛选 m3u8，把媒体地址直接粘进输入框。";
+  }
   if (/Sign in|login|authentication|premium|members/i.test(t)) return "需要登录或会员权限。请在浏览器登录后，用扩展带上 Cookie 发送。";
   if (/geo|country|blocked/i.test(t)) return "该视频有地区限制。";
   if (/Requested format is not available/i.test(t)) return "选择的清晰度不存在（站点临时抽换了轨道），请在面板重新解析后选择。";

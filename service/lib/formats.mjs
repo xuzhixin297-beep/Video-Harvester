@@ -1,7 +1,7 @@
-import https from "node:https";
-import http from "node:http";
 import { resolveFfmpeg } from "./binaries.mjs";
 import { run } from "./proc.mjs";
+import { fetchText, normalizeTarget } from "./httpfetch.mjs";
+import { resolvePageMedia, rememberPageMedia } from "./pagefind.mjs";
 
 /** 把用户输入（1080 / 720p / best / 4k）解析成最大高度，null 表示不限制 */
 export function parseMaxHeight(value, fallback = 1080) {
@@ -140,56 +140,6 @@ export function recommendedOptions(info, { maxHeight = 1080 } = {}) {
   return options;
 }
 
-const MAX_FETCH_BYTES = 8 * 1024 * 1024;
-const METADATA_HOSTS = new Set(["169.254.169.254", "metadata.google.internal", "metadata.azure.com"]);
-
-function normalizeTarget(url) {
-  let u;
-  try { u = new URL(url); } catch { throw new Error("地址不是合法的 URL"); }
-  if (!/^https?:$/.test(u.protocol)) throw new Error("只支持 http(s) 视频地址");
-  if (METADATA_HOSTS.has(u.hostname)) throw new Error("不允许访问云元数据地址");
-  return u.toString();
-}
-
-const fetchText = (url, { headers = {}, redirect = 3 } = {}) =>
-  new Promise((resolve, reject) => {
-    let target;
-    try { target = normalizeTarget(url); } catch (e) { return reject(e); }
-    const mod = target.startsWith("https") ? https : http;
-    const req = mod.get(target, { headers, timeout: 25000 }, (res) => {
-      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && redirect > 0) {
-        res.resume();
-        let next;
-        try {
-          next = new URL(res.headers.location, target).toString();
-          if (!/^https?:/i.test(next)) throw new Error("重定向到了非 http(s) 地址，已拒绝");
-        } catch (e) {
-          return reject(e instanceof Error ? e : new Error("重定向地址非法"));
-        }
-        return fetchText(next, { headers, redirect: redirect - 1 }).then(resolve, reject);
-      }
-      if (res.statusCode !== 200) {
-        res.resume();
-        return reject(new Error(`HTTP ${res.statusCode}`));
-      }
-      let data = "";
-      let bytes = 0;
-      res.setEncoding("utf8");
-      res.on("data", (c) => {
-        bytes += Buffer.byteLength(c);
-        if (bytes > MAX_FETCH_BYTES) {
-          req.destroy();
-          reject(new Error("页面内容过大（超过 8MB），已放弃解析"));
-          return;
-        }
-        data += c;
-      });
-      res.on("end", () => resolve({ text: data, url: target, headers: res.headers }));
-    });
-    req.on("error", reject);
-    req.on("timeout", () => req.destroy(new Error("请求超时")));
-  });
-
 /** URL 里的文件名解码失败时退回原文，别让一个怪名字炸掉整个探测 */
 function safeDecode(text) {
   try { return decodeURIComponent(text); } catch { return text; }
@@ -224,7 +174,7 @@ export function parseM3u8Master(text, baseUrl) {
 }
 
 /** 当 yt-dlp 不认这个站时：用 HLS/直链解析兜底，产出统一 info 结构 */
-export async function probeFallback(url, { headers = {}, referer = "" } = {}) {
+export async function probeFallback(url, { headers = {}, referer = "", log = () => {}, _depth = 0 } = {}) {
   const reqHeaders = { "user-agent": headers["user-agent"] || "Mozilla/5.0", ...headers };
   if (referer) reqHeaders.referer = referer;
   const res = await fetchText(url, { headers: reqHeaders });
@@ -271,6 +221,27 @@ export async function probeFallback(url, { headers = {}, referer = "" } = {}) {
       is_live: false,
       _raw: { masterText: res.text },
     };
+  }
+
+  // 播放页：JS 播放器把媒体地址藏在脚本/iframe 里，抓页面扫一遍
+  const looksLikePage =
+    /text\/html|application\/xhtml\+xml/i.test(contentType) || /^\s*(?:<!doctype|<html)/i.test(res.text);
+  if (looksLikePage && _depth < 1) {
+    log("页面里没有直接的媒体地址，尝试从播放器脚本 / iframe 里提取…");
+    const found = await resolvePageMedia(finalUrl, { headers: reqHeaders, referer, log });
+    if (found) {
+      log(`从播放页提取到媒体地址：${found.url.slice(0, 120)}`);
+      rememberPageMedia(url, found.url);
+      rememberPageMedia(finalUrl, found.url);
+      const info = await probeFallback(found.url, { headers, referer, log, _depth: _depth + 1 });
+      // 标题优先用播放页的 <title>（媒体列表文件名通常只是 index.m3u8，没意义）
+      const pageTitle = (res.text.match(/<title[^>]*>([^<]{1,200})<\/title>/i) || [])[1]?.trim();
+      return { ...info, title: pageTitle || info.title, engine: "page-hls", extractor: info.extractor || "page", webpage_url: finalUrl };
+    }
+    throw new Error(
+      "这个播放页里没有找到可下载的媒体流（可能是 JS 加密播放器或 DRM）。" +
+        "可在浏览器按 F12 → 网络(Network) → 筛选 m3u8/mp4，把媒体地址直接粘进输入框下载。",
+    );
   }
 
   if (/^image\//i.test(contentType)) throw new Error("这个链接是图片，不是视频");

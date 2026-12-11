@@ -4,6 +4,7 @@ import crypto from "node:crypto";
 import { resolveYtDlp, resolveFfmpeg } from "./binaries.mjs";
 import { run } from "./proc.mjs";
 import { probeFallback, shapeFormats } from "./formats.mjs";
+import { lookupPageMedia } from "./pagefind.mjs";
 import { finalizeAudio } from "./media.mjs";
 import { ensureDir } from "./config.mjs";
 import {
@@ -91,8 +92,8 @@ export async function probe(url, { cfg, cookieFile = null, referer = "", headers
       log(`yt-dlp 不识别该站：${r.summary}`);
     }
   }
-  // 兜底
-  return probeFallback(target, { headers: safeHeaders, referer: safeReferer });
+  // 兜底：直链 HLS / 媒体文件，或从播放页里提取媒体地址
+  return probeFallback(target, { headers: safeHeaders, referer: safeReferer, log });
 }
 
 function normalizeInfo(info, shaped) {
@@ -124,7 +125,9 @@ export async function download({ url, cfg, maxHeight, formatId = null, mergeAudi
   if (!yt) throw new Error("yt-dlp 不可用，请先运行 npm run setup");
   const checked = validateTargetUrl(url);
   if (!checked.ok) throw new Error(checked.error);
-  const target = checked.href;
+  // 探测阶段如果已经从播放页里解析出媒体地址，下载就直接下那个地址，
+  // 否则 yt-dlp 会对着播放页再失败一次（面板/油猴入队时带的都是播放页 URL）。
+  const target = lookupPageMedia(checked.href) || lookupPageMedia(url) || checked.href;
   const safeReferer = sanitizeReferer(referer);
   const safeHeaders = sanitizeHeaders(headers);
   ensureDir(cfg.downloadDir);
