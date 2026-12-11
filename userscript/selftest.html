@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Video Harvester · 油猴脚本自检</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; padding: 40px 20px;
+    font: 15px/1.7 "Segoe UI", "PingFang SC", system-ui, sans-serif;
+    background: radial-gradient(1200px 600px at 70% -10%, #1b2330 0%, #0d1117 55%);
+    color: #e6edf3;
+  }
+  .wrap { max-width: 760px; margin: 0 auto; }
+  h1 { font-size: 22px; margin: 0 0 4px; letter-spacing: -0.01em; }
+  .sub { color: #8b949e; font-size: 13px; margin: 0 0 24px; }
+  .banner {
+    display: flex; align-items: center; gap: 12px;
+    padding: 16px 18px; border-radius: 12px; margin-bottom: 18px;
+    border: 1px solid rgba(255,255,255,.1); background: #131922;
+    font-size: 17px; font-weight: 600;
+  }
+  .banner .icon { font-size: 22px; }
+  .banner.pass { border-color: rgba(63,185,80,.45); background: rgba(63,185,80,.1); color: #7ee787; }
+  .banner.fail { border-color: rgba(248,81,73,.45); background: rgba(248,81,73,.1); color: #ffa198; }
+  .banner.wait { border-color: rgba(210,153,34,.45); background: rgba(210,153,34,.1); color: #e3b341; }
+  .row {
+    display: flex; gap: 12px; padding: 12px 14px; margin-bottom: 8px;
+    border: 1px solid rgba(255,255,255,.07); border-radius: 10px; background: #10151d;
+  }
+  .row .mark { width: 20px; flex: none; font-weight: 700; }
+  .row .ok { color: #3fb950; } .row .bad { color: #f85149; } .row .skip { color: #8b949e; }
+  .row .label { font-weight: 600; font-size: 14px; }
+  .row .detail { color: #8b949e; font-size: 12.5px; word-break: break-all; }
+  .hint { margin: 18px 0 10px; color: #8b949e; font-size: 13px; }
+  .btns { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 18px; }
+  a.btn, button.btn {
+    display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px;
+    border-radius: 8px; border: 1px solid rgba(255,255,255,.14); background: #161b22;
+    color: #e6edf3; text-decoration: none; font-size: 13px; cursor: pointer;
+  }
+  a.btn.primary, button.btn.primary { background: #1f6feb; border-color: #1f6feb; color: #fff; }
+  a.btn:hover, button.btn:hover { filter: brightness(1.12); }
+  code { background: #1c2330; padding: 2px 6px; border-radius: 5px; font-size: 12.5px; }
+  ol { padding-left: 20px; color: #c9d1d9; font-size: 13.5px; }
+  li { margin: 4px 0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>🎣 Video Harvester · 油猴脚本自检</h1>
+  <p class="sub">这一页会检查：脚本有没有注入、面板有没有挂载、本地服务通不通。三项都通过就说明装好了。</p>
+
+  <div class="banner wait" id="banner"><span class="icon">⏳</span><span id="bannerText">检查中…</span></div>
+
+  <div id="rows"></div>
+
+  <p class="hint" id="hint"></p>
+
+  <div class="btns">
+    <button class="btn" id="again">重新自检</button>
+    <a class="btn" href="/">打开 Web 面板</a>
+    <a class="btn" href="/api/health" target="_blank" rel="noreferrer">查看 /api/health</a>
+  </div>
+
+  <p class="hint">
+    脚本版本以页面标记 <code>data-vh-us</code> 为准；如果你看到「脚本未注入」，先确认 Tampermonkey 里
+    <b>Video Harvester</b> 处于启用状态，并且这一页的域名匹配了 <code>*://*/*</code>。
+  </p>
+</div>
+
+<script>
+  const EXPECTED = "0.3.0";
+  const rowsEl = document.getElementById("rows");
+  const banner = document.getElementById("banner");
+  const bannerText = document.getElementById("bannerText");
+  const hint = document.getElementById("hint");
+
+  function row(mark, cls, label, detail) {
+    const el = document.createElement("div");
+    el.className = "row";
+    el.innerHTML = '<span class="mark ' + cls + '">' + mark + "</span><div><div class=\"label\"></div><div class=\"detail\"></div></div>";
+    el.querySelector(".label").textContent = label;
+    el.querySelector(".detail").textContent = detail || "";
+    rowsEl.appendChild(el);
+  }
+
+  function setBanner(kind, icon, text) {
+    banner.className = "banner " + kind;
+    banner.innerHTML = '<span class="icon">' + icon + "</span><span id=\"bannerText\"></span>";
+    banner.querySelector("#bannerText").textContent = text;
+  }
+
+  async function run() {
+    rowsEl.textContent = "";
+    setBanner("wait", "⏳", "检查中…");
+    hint.textContent = "";
+    const results = [];
+
+    // 1) 脚本注入标记
+    const marker = document.documentElement.getAttribute("data-vh-us");
+    if (marker) {
+      results.push(true);
+      row("✓", "ok", "脚本已注入", "data-vh-us = " + marker + (marker === EXPECTED ? "" : "（期望 " + EXPECTED + "）"));
+    } else {
+      results.push(false);
+      row("✗", "bad", "脚本未注入", "页面根节点没有 data-vh-us 标记：Tampermonkey 没在跑，或者脚本没启用");
+    }
+
+    // 2) 面板挂载
+    const host = document.getElementById("vh-us-root");
+    const shadow = host && host.shadowRoot;
+    const pill = shadow && shadow.querySelector(".pill");
+    if (pill) {
+      results.push(true);
+      const count = shadow.querySelector(".count");
+      row("✓", "ok", "悬浮面板已挂载", "🎣 胶囊在，当前候选数 = " + (count ? count.textContent : "?"));
+    } else {
+      results.push(false);
+      row("✗", "bad", "悬浮面板未挂载", host ? "找到了容器但没有 shadow root / 胶囊" : "页面上没有 #vh-us-root 容器");
+    }
+
+    // 3) 本地服务
+    try {
+      const res = await fetch("/api/health", { cache: "no-store" });
+      const data = await res.json();
+      results.push(true);
+      row("✓", "ok", "本地服务可达", "v" + data.version + " · 下载目录 " + (data.paths && data.paths.downloadDir || "?"));
+      if (!data.ok) {
+        results.push(false);
+        row("✗", "bad", "引擎未就绪", "health.ok = false，先跑 npm run setup");
+      }
+    } catch (err) {
+      results.push(false);
+      row("✗", "bad", "本地服务不可达", String(err && err.message || err) + "：确认 npm start 正在跑");
+    }
+
+    const ok = results.every(Boolean);
+    if (ok) {
+      setBanner("pass", "✅", "全部通过 · 脚本已就绪");
+      hint.textContent = "下一步：打开一个有视频的页面，右下角点 🎣 → 选清晰度 → 下载本页。";
+    } else {
+      setBanner("fail", "⚠️", "有项目没通过，见下面的说明");
+      hint.textContent = "最常见的原因：脚本还没安装 / 已停用，或者本地服务没启动。";
+    }
+  }
+
+  document.getElementById("again").addEventListener("click", run);
+  // 给用户脚本一点注入时间（document-start 注入通常比本页脚本更早，留个余量更稳）
+  setTimeout(run, 400);
+</script>
+</body>
+</html>

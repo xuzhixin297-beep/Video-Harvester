@@ -451,7 +451,13 @@
   function boot() {
     const host = document.createElement("div");
     host.id = "vh-us-root";
+    host.dataset.vhUs = SCRIPT_VERSION;
     host.style.cssText = "all:initial;position:fixed;inset:auto 0 0 auto;z-index:2147483647;";
+    // 给页面留一个可检测的标记：自检页 / 排障时用它确认脚本真的注入了
+    try {
+      document.documentElement.setAttribute("data-vh-us", SCRIPT_VERSION);
+      console.info(`[Video Harvester] userscript v${SCRIPT_VERSION} 已注入`);
+    } catch {}
     const root = host.attachShadow({ mode: "open" });
     const style = document.createElement("style");
     style.textContent = CSS;

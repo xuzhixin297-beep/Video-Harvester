@@ -30,11 +30,31 @@
 
 ### 2. 装脚本
 
-在管理器里「添加新脚本」，把仓库里的 [`userscript/video-harvester.user.js`](./video-harvester.user.js) 全选粘贴进去保存；或者直接打开原始地址（管理器会自动弹出安装页）：
+有两条路，任选一条：
+
+**A. 本地服务地址（国内网络推荐，不会超时）**——先 `npm start`，然后在浏览器打开：
+
+```
+http://127.0.0.1:9527/video-harvester.user.js
+```
+
+Tampermonkey 会直接弹出安装页，点「安装」。这个地址和你仓库里的文件逐字节相同，只是从本机发出去，不需要访问 GitHub。
+
+**B. GitHub 原始地址**（网络顺畅时）：
 
 ```
 https://raw.githubusercontent.com/xuzhixin297-beep/Video-Harvester/main/userscript/video-harvester.user.js
 ```
+
+也可以在管理器里「添加新脚本」，把 [`video-harvester.user.js`](./video-harvester.user.js) 全选粘贴进去保存。
+
+装完建议立刻自检（服务要开着）：
+
+```
+http://127.0.0.1:9527/userscript-selftest
+```
+
+三项全绿就说明：脚本已注入、🎣 面板在、本地引擎在线。只差这一步的常见原因是**没点安装页上的「安装」按钮**，或者服务没启动。
 
 ### 3. 先让本地服务跑起来
 

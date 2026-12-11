@@ -101,6 +101,9 @@ npm start -- --proxy http://127.0.0.1:7890 # 全局走代理下载
 
 Firefox / Safari 或者不方便装扩展的机器：装 [Tampermonkey](https://www.tampermonkey.net/) → 安装 [`userscript/video-harvester.user.js`](userscript/video-harvester.user.js) → 打开视频页点右下角 🎣 → 选清晰度 → 「下载本页」。它和扩展共用同一个本地引擎、同一个队列、同一个下载目录，两版可以同时装。完整说明见 [`userscript/README.md`](userscript/README.md)。
 
+> 国内网络下 GitHub Raw 经常连不上。装不上时，先 `npm start` 启动服务，再用浏览器打开 <http://127.0.0.1:9527/video-harvester.user.js>，Tampermonkey 会自动弹出安装页，点「安装」即可（内容与仓库里的文件完全一致）。
+> 装完打开 <http://127.0.0.1:9527/userscript-selftest> 自检，页面会直接告诉你脚本有没有注入、本地引擎是否在线。
+
 ---
 
 ## 换一台电脑：从 GitHub 下载开始（Windows 全流程）

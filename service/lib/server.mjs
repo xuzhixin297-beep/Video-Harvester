@@ -9,7 +9,7 @@ import {
   finalizeProbe,
 } from "./formats.mjs";
 import { binaryVersions, ensureBinaries, resolveFfmpeg, resolveYtDlp } from "./binaries.mjs";
-import { loadConfig, writeLocalConfig, isWritableDir, WEB_DIST, ensureDir } from "./config.mjs";
+import { loadConfig, writeLocalConfig, isWritableDir, WEB_DIST, ROOT, ensureDir } from "./config.mjs";
 import { humanizeError } from "./queue.mjs";
 import {
   RateLimiter,
@@ -30,6 +30,15 @@ const EXTENSION_NOTES = {
   "localhost": "本地面板",
   "video-harvester": "Video Harvester 扩展",
 };
+
+// 版本号只有一个来源：根 package.json，改版本时不需要再手动同步服务端。
+const APP_VERSION = (() => {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")).version || "0.0.0";
+  } catch {
+    return "0.0.0";
+  }
+})();
 
 function applyCors(req, res, cfg) {
   // 只有当来源是本面板或本扩展时才回 CORS 头；网页拿不到响应，也就读不走数据
@@ -191,7 +200,7 @@ export async function createServer({ overrides = {}, log = () => {} } = {}) {
       return json(res, 200, {
         ok: Boolean(versions.ytdlp && versions.ffmpeg),
         app: "video-harvester",
-        version: "0.1.0",
+        version: APP_VERSION,
         versions,
         paths: {
           downloadDir: cfg.downloadDir,
@@ -384,7 +393,7 @@ export async function createServer({ overrides = {}, log = () => {} } = {}) {
       return json(res, 200, {
         ok: true,
         name: "Video Harvester",
-        version: "0.1.0",
+        version: APP_VERSION,
         panel: `http://${cfg.host}:${cfg.port}/`,
         accept: ["/api/probe", "/api/download"],
       });
@@ -456,8 +465,37 @@ export async function createServer({ overrides = {}, log = () => {} } = {}) {
       }
       return;
     }
+    // 油猴安装入口：浏览器打开即弹 Tampermonkey 安装页；自检页用来确认脚本确实注入了
+    if (url.pathname === "/video-harvester.user.js" || url.pathname === "/userscript-selftest") {
+      return serveUserscript(req, res, url);
+    }
     serveStatic(req, res, url);
   });
+
+  // 只读的两个文件：仓库里的脚本本体 + 自检页。不碰用户目录、不走 dist 目录。
+  function serveUserscript(req, res, url) {
+    if (req.method !== "GET" && req.method !== "HEAD") {
+      res.writeHead(405, { allow: "GET, HEAD", "content-type": "text/plain; charset=utf-8" });
+      return res.end("method not allowed");
+    }
+    const isScript = url.pathname === "/video-harvester.user.js";
+    const file = path.join(ROOT, "userscript", isScript ? "video-harvester.user.js" : "selftest.html");
+    let body;
+    try {
+      body = fs.readFileSync(file);
+    } catch {
+      res.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
+      return res.end(`找不到 ${path.basename(file)}，请确认仓库文件完整`);
+    }
+    res.writeHead(200, {
+      "content-type": isScript ? "text/javascript; charset=utf-8" : "text/html; charset=utf-8",
+      "content-length": body.length,
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff",
+    });
+    if (req.method === "HEAD") return res.end();
+    res.end(body);
+  }
 
   function serveStatic(req, res, url) {
     const dist = WEB_DIST;
