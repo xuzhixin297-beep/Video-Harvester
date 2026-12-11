@@ -84,7 +84,11 @@ test("buildFormatSelector 生成合法的选择器", () => {
 
 test("ytdlp formatSelector 选纯视频轨道时自动配音频", () => {
   assert.equal(formatSelector({ formatId: "137" }), "137");
-  assert.equal(formatSelector({ formatId: "137", mergeAudio: true }), "137+bestaudio/best");
+  // 兜底优先挑自带声音的完整格式，实在没有才退到纯视频轨
+  assert.equal(
+    formatSelector({ formatId: "137", mergeAudio: true }),
+    "137+bestaudio/b[acodec!='none']/bestvideo+bestaudio"
+  );
   assert.match(formatSelector({ maxHeight: 1080 }), /^bv\*\[height<=1080\]\+ba/);
   assert.match(formatSelector({ maxHeight: null }), /\+ba/);
 });

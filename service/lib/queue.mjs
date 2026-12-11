@@ -69,6 +69,11 @@ export class DownloadQueue extends EventEmitter {
       totalBytes: null,
       filePath: null,
       error: null,
+      // 成品音轨信息（下载完成后由 finalizeAudio 填写）
+      hasAudio: null,
+      audioCodec: null,
+      audioTranscoded: false,
+      audioWarning: null,
       logTail: [],
       createdAt: Date.now(),
       startedAt: null,
@@ -110,6 +115,10 @@ export class DownloadQueue extends EventEmitter {
       eta: null,
       error: null,
       filePath: null,
+      hasAudio: null,
+      audioCodec: null,
+      audioTranscoded: false,
+      audioWarning: null,
       startedAt: null,
       finishedAt: null,
       logTail: [],
@@ -216,6 +225,12 @@ export class DownloadQueue extends EventEmitter {
           finishedAt: Date.now(),
           speed: null,
           eta: null,
+          // 成品质检结果：hasAudio=false 表示站点本来就没有音频轨；
+          // audioWarning 非空表示这次要明确告诉用户（不再“静音成功”）
+          hasAudio: result.audio?.hasAudio ?? null,
+          audioCodec: result.audio?.audioCodec ?? null,
+          audioTranscoded: result.audio?.transcoded ?? false,
+          audioWarning: result.audio?.warning ?? null,
         });
       } else {
         this.patch(job.id, {

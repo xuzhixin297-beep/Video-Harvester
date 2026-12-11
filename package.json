@@ -1,6 +1,6 @@
 {
   "name": "video-harvester",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "private": true,
   "description": "抓到浏览器里正在播的任何视频：本地服务 + Chrome 扩展 + 下载面板，输出高码率 1080p+ 文件。",
   "type": "module",

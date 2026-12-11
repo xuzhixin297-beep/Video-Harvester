@@ -57,6 +57,11 @@ export default function QueueList({ jobs, onCancel, onRetry, onRemove, onOpen, o
                   {job.title || job.url}
                 </h3>
                 <span className="job-status">{STATUS_TEXT[job.status] || job.status}</span>
+                {job.status === "done" && job.hasAudio === false && (
+                  <span className="job-audio-chip" title="站点没有提供音频流，这个文件本来就没有声音">
+                    无音轨
+                  </span>
+                )}
                 {job.status === "running" && job.percent > 0 && <span className="job-percent">{percent.toFixed(1)}%</span>}
               </div>
 
@@ -81,6 +86,7 @@ export default function QueueList({ jobs, onCancel, onRetry, onRemove, onOpen, o
               </div>
 
               {job.error && <p className="job-error">{job.error}</p>}
+              {job.status === "done" && job.audioWarning && <p className="job-warning">⚠ {job.audioWarning}</p>}
               {job.filePath && <p className="job-path" title={job.filePath}>{job.filePath}</p>}
             </div>
 

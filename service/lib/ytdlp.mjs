@@ -4,6 +4,7 @@ import crypto from "node:crypto";
 import { resolveYtDlp, resolveFfmpeg } from "./binaries.mjs";
 import { run } from "./proc.mjs";
 import { probeFallback, shapeFormats } from "./formats.mjs";
+import { finalizeAudio } from "./media.mjs";
 import { ensureDir } from "./config.mjs";
 import {
   sanitizeCookieHeader,
@@ -188,9 +189,20 @@ export async function download({ url, cfg, maxHeight, formatId = null, mergeAudi
   let filePath = fileRef.path;
   // 没解析到、或者路径对不上（编码/重命名），就退而求其次找下载目录里最新的文件
   if (!filePath || !fs.existsSync(filePath)) filePath = findNewestFile(cfg.downloadDir) || filePath;
+
+  // 收尾质检：确认成品真的有声音。
+  // 只下载到视频轨（站点只有视频流、或格式回退到了 b）时要明说，
+  // 音轨编码播放器放不出来时要转成 AAC —— 不能把“静音视频”当成成功悄悄交付。
+  let audio = null;
+  if (result.ok && filePath && fs.existsSync(filePath)) {
+    audio = await finalizeAudio(filePath, { log: (m) => onLog?.(m) });
+    if (audio.ok !== false && audio.filePath) filePath = audio.filePath;
+  }
+
   return {
     ok: result.ok,
     filePath,
+    audio,
     summary: result.summary,
     stderr: result.stderr.slice(-4000),
     code: result.code,
@@ -204,16 +216,18 @@ export async function download({ url, cfg, maxHeight, formatId = null, mergeAudi
 export function formatSelector({ maxHeight, formatId, container = "mp4", mergeAudio = false }) {
   if (formatId) {
     if (!mergeAudio) return formatId;
-    // 纯视频轨（如 137）单独下载会得到静音视频：自动带上最佳音频轨再合并
-    return `${formatId}+bestaudio/best`;
+    // 纯视频轨（如 137）单独下载会得到静音视频：自动带上最佳音频轨再合并。
+    // 兜底优先挑“自带声音”的完整格式，实在没有才退到纯视频。
+    return `${formatId}+bestaudio/b[acodec!='none']/bestvideo+bestaudio`;
   }
   const h = maxHeight ? `[height<=${maxHeight}]` : "";
   return [
     `bv*${h}+ba`,
-    `b[height<=${maxHeight || 99999}]`,
-    `bestvideo${h}+bestaudio`,
-    `best${h}`,
-    `best`,
+    `b${h}[acodec!='none']`,
+    `bv*+ba`,
+    `b[acodec!='none']`,
+    `b${h}`,
+    `b`,
   ].join("/");
 }
 
