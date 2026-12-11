@@ -5,9 +5,11 @@ import {
   scanPageForMedia,
   collectPageMedia,
   resolvePageMedia,
+  resolvePageMediaCandidates,
   rememberPageMedia,
   lookupPageMedia,
   clearPageMediaCache,
+  extractPageTitle,
 } from "../service/lib/pagefind.mjs";
 import { probeFallback } from "../service/lib/formats.mjs";
 
@@ -142,6 +144,50 @@ test("probeFallback：播放页 → 提取 m3u8 → 返回带清晰度的 HLS �
   }
 });
 
+test("resolvePageMediaCandidates：同一页面里有多集/多清晰度时全部返回，1080p 排到最前", async () => {
+  const page = `<!doctype html><html><body><script>
+    var list = ["/hls/ep1.m3u8", "/hls/ep2.m3u8"];
+  </script></body></html>`;
+  const site = await startSite({
+    "/play/56457-1-1.html": { type: "text/html; charset=utf-8", body: page },
+    "/hls/ep1.m3u8": { type: "application/vnd.apple.mpegurl", body: MASTER },
+    "/hls/ep2.m3u8": { type: "application/vnd.apple.mpegurl", body: MASTER },
+  });
+  try {
+    const list = await resolvePageMediaCandidates(`${site.base}/play/56457-1-1.html`);
+    assert.equal(list.length, 2);
+    assert.equal(list[0].kind, "hls");
+    assert.equal(list[0].height, 1080);
+    // 同分辨率下保持页面里的先后顺序（第一集在前）
+    assert.match(list[0].url, /\/hls\/ep1\.m3u8$/);
+    assert.match(list[1].url, /\/hls\/ep2\.m3u8$/);
+  } finally {
+    await site.close();
+  }
+});
+
+test("probeFallback：多集页面返回 candidates 列表，默认 mediaUrl 指向第一个", async () => {
+  const page = `<!doctype html><html><head><title>多集播放页</title></head><body><script>
+    var list = ["/hls/ep1.m3u8", "/hls/ep2.m3u8"];
+  </script></body></html>`;
+  const site = await startSite({
+    "/play/multi.html": { type: "text/html; charset=utf-8", body: page },
+    "/hls/ep1.m3u8": { type: "application/vnd.apple.mpegurl", body: MASTER },
+    "/hls/ep2.m3u8": { type: "application/vnd.apple.mpegurl", body: MASTER },
+  });
+  try {
+    const info = await probeFallback(`${site.base}/play/multi.html`, {});
+    assert.equal(info.engine, "page-hls");
+    assert.equal(info.title, "多集播放页");
+    assert.equal(info.candidates.length, 2);
+    assert.equal(info.candidates[0].height, 1080);
+    assert.match(info.mediaUrl, /\/hls\/ep1\.m3u8$/);
+    assert.match(lookupPageMedia(`${site.base}/play/multi.html`), /\/hls\/ep1\.m3u8$/);
+  } finally {
+    await site.close();
+  }
+});
+
 test("页面媒体地址缓存：记住、命中、可清空", () => {
   clearPageMediaCache();
   rememberPageMedia("https://a.example/p", "https://cdn.example/v.m3u8");
@@ -149,4 +195,19 @@ test("页面媒体地址缓存：记住、命中、可清空", () => {
   assert.equal(lookupPageMedia("https://a.example/other"), null);
   clearPageMediaCache();
   assert.equal(lookupPageMedia("https://a.example/p"), null);
+});
+
+test("extractPageTitle：优先 og:title，其次 h1，最后 title", () => {
+  const html = `<html><head><title>第 05 话 在线观看 - 九九影院</title>
+    <meta property="og:title" content="神秘动画 第 05 话 &amp; 特别篇"></head>
+    <body><h1>H1 标题</h1></body></html>`;
+  assert.equal(extractPageTitle(html), "神秘动画 第 05 话 & 特别篇");
+
+  const noMeta = `<html><head><title>网页标题</title></head><body><h1>正文 <b>一级标题</b></h1></body></html>`;
+  assert.equal(extractPageTitle(noMeta), "正文 一级标题");
+
+  const onlyTitle = `<html><head><title>只有 title</title></head><body></body></html>`;
+  assert.equal(extractPageTitle(onlyTitle), "只有 title");
+
+  assert.equal(extractPageTitle("<html></html>"), "");
 });

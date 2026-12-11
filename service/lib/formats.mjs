@@ -1,7 +1,7 @@
 import { resolveFfmpeg } from "./binaries.mjs";
 import { run } from "./proc.mjs";
 import { fetchText, normalizeTarget } from "./httpfetch.mjs";
-import { resolvePageMedia, rememberPageMedia } from "./pagefind.mjs";
+import { resolvePageMediaCandidates, pickDefaultMedia, rememberPageMedia, clearPageMediaCache, extractPageTitle } from "./pagefind.mjs";
 
 /** 把用户输入（1080 / 720p / best / 4k）解析成最大高度，null 表示不限制 */
 export function parseMaxHeight(value, fallback = 1080) {
@@ -228,15 +228,31 @@ export async function probeFallback(url, { headers = {}, referer = "", log = () 
     /text\/html|application\/xhtml\+xml/i.test(contentType) || /^\s*(?:<!doctype|<html)/i.test(res.text);
   if (looksLikePage && _depth < 1) {
     log("页面里没有直接的媒体地址，尝试从播放器脚本 / iframe 里提取…");
-    const found = await resolvePageMedia(finalUrl, { headers: reqHeaders, referer, log });
-    if (found) {
-      log(`从播放页提取到媒体地址：${found.url.slice(0, 120)}`);
-      rememberPageMedia(url, found.url);
-      rememberPageMedia(finalUrl, found.url);
-      const info = await probeFallback(found.url, { headers, referer, log, _depth: _depth + 1 });
-      // 标题优先用播放页的 <title>（媒体列表文件名通常只是 index.m3u8，没意义）
-      const pageTitle = (res.text.match(/<title[^>]*>([^<]{1,200})<\/title>/i) || [])[1]?.trim();
-      return { ...info, title: pageTitle || info.title, engine: "page-hls", extractor: info.extractor || "page", webpage_url: finalUrl };
+    // 同一个 URL 切集后页面内容会变，每次重新扫描，绝不复用上一集的结果
+    clearPageMediaCache();
+    const candidates = await resolvePageMediaCandidates(finalUrl, { headers: reqHeaders, referer, log });
+    const best = pickDefaultMedia(candidates);
+    if (best) {
+      log(`从播放页提取到 ${candidates.length} 个可用媒体地址，默认选：${best.url.slice(0, 120)}`);
+      rememberPageMedia(url, best.url);
+      rememberPageMedia(finalUrl, best.url);
+      const info = await probeFallback(best.url, { headers, referer, log, _depth: _depth + 1 });
+      // 标题优先用播放页自己的视频名（og:title/h1），没有再退回 <title>
+      const pageTitle = extractPageTitle(res.text);
+      return {
+        ...info,
+        title: pageTitle || info.title,
+        engine: "page-hls",
+        extractor: info.extractor || "page",
+        webpage_url: finalUrl,
+        mediaUrl: best.url,
+        candidates: candidates.map((c) => ({
+          url: c.url,
+          kind: c.kind,
+          height: c.height || null,
+          bandwidth: c.bandwidth || null,
+        })),
+      };
     }
     throw new Error(
       "这个播放页里没有找到可下载的媒体流（可能是 JS 加密播放器或 DRM）。" +

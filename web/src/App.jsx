@@ -25,6 +25,17 @@ import Toasts from "./components/Toasts.jsx";
 
 const ACTIVE = new Set(["queued", "running"]);
 
+/** 候选列表里显示的短地址：主机名 + 路径末两段，避免一长串 token 把行撑爆 */
+function shortUrl(url) {
+  try {
+    const u = new URL(url);
+    const tail = u.pathname.split("/").filter(Boolean).slice(-2).join("/");
+    return `${u.hostname}/${tail}${u.search ? "?…" : ""}`;
+  } catch {
+    return String(url).slice(0, 60);
+  }
+}
+
 export default function App() {
   const [health, setHealth] = useState(null);
   const [jobs, setJobs] = useState({});
@@ -190,6 +201,24 @@ export default function App() {
     }
   };
 
+  const handleCandidateDownload = async (cand) => {
+    if (!probeData) return;
+    try {
+      await startDownload({
+        url: cand.url,
+        title: probeData.title,
+        webpageUrl: probeData.webpageUrl || input,
+        maxHeight: health?.config?.defaultMaxHeight ?? 1080,
+        referer: probeData.referer,
+        headers: probeData.headers,
+        cookies: probeData.cookies,
+      });
+      toast(`已加入队列：${cand.kind === "hls" ? "HLS" : "直链"}${cand.height ? ` ${cand.height}p` : ""}`, "success");
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  };
+
   const handleBatch = async () => {
     const lines = input.split(/\s+/).filter(Boolean);
     let ok = 0;
@@ -314,6 +343,29 @@ export default function App() {
               onDownload={handleDownload}
               onBatchQuality={(option) => handleDownload(option)}
             />
+          )}
+
+          {probeData?.candidates?.length > 1 && (
+            <div className="alert">
+              <strong>检测到 {probeData.candidates.length} 个可用媒体地址</strong>
+              <p>
+                同一个播放页里可能塞了多个清晰度、或多集的地址；如果默认下载出来还是上一集，直接点下面其它地址的“下载这个”
+                （列表按页面顺序排列，通常第 2 条开始才是下一集）。
+              </p>
+              <ul style={{ margin: "8px 0 0", padding: 0, listStyle: "none", display: "grid", gap: 6 }}>
+                {probeData.candidates.map((c, i) => (
+                  <li key={c.url} style={{ display: "flex", alignItems: "center", gap: 10, justifyContent: "space-between" }}>
+                    <span style={{ fontSize: 13, opacity: 0.85, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      {i + 1}. {c.kind === "hls" ? "HLS" : "直链"}
+                      {c.height ? ` ${c.height}p` : ""} · {shortUrl(c.url)}
+                    </span>
+                    <button className="btn btn-ghost btn-sm" onClick={() => handleCandidateDownload(c)}>
+                      下载这个
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
           )}
 
           {!probeData && !probeError && !batchMode && (

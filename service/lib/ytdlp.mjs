@@ -116,11 +116,69 @@ function normalizeInfo(info, shaped) {
   };
 }
 
+/** 文件名主干：去掉 Windows 不允许的字符，压掉多余空白，限长 120 */
+function fileBaseName(title) {
+  const cleaned = String(title || "video")
+    .replace(/[\\/:*?"<>|\u0000-\u001f]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 120);
+  return cleaned || "video";
+}
+
+/** 从媒体地址里取一段有信息量的尾巴（目录名/文件名），index.m3u8 这种就退回上一级目录 */
+function mediaUrlHint(mediaUrl) {
+  try {
+    const u = new URL(mediaUrl);
+    const segs = u.pathname.split("/").filter(Boolean).map((s) => decodeURIComponent(s));
+    const last = segs[segs.length - 1] || "";
+    const dir = segs[segs.length - 2] || "";
+    const generic = /^(index|playlist|master|main|out|video|hls)\.(m3u8|mp4|flv|webm)$/i.test(last);
+    const pick = generic ? dir : last.replace(/\.[a-z0-9]+$/i, "");
+    return String(pick || "").replace(/[^\w.-]+/g, "_").slice(0, 24);
+  } catch {
+    return "";
+  }
+}
+
+/** 标题拿不到时的兜底：站点域名 + 本地日期，例如 tuotugz.com-20251212 */
+function siteFallbackBase(mediaUrl) {
+  let host = "";
+  try {
+    host = new URL(mediaUrl).hostname.replace(/^www\./i, "");
+  } catch {
+    host = "";
+  }
+  const d = new Date();
+  const ymd = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}`;
+  return `${host ? `${host}-` : ""}${ymd}`;
+}
+
+/** 名字兜底判断：空标题、URL 当标题、index/video 这类没信息量的名字都算“没标题” */
+function looksUntitled(title) {
+  const t = String(title || "").trim();
+  return !t || /^https?:\/\//i.test(t) || /^(video|index|未命名视频|untitled)$/i.test(t);
+}
+
+/**
+ * 下载文件名：标题 + 「媒体地址指纹」。
+ * 同一个播放页里不同集数往往共用一个 <title>，只用标题会全部撞名（被覆盖成 (1)(2)），
+ * 所以把真实媒体地址的短哈希拼进去：同一部片子名字稳定，不同集数必然不同。
+ * 标题缺省时退回「站点域名-日期」兜底。导出仅供单测使用。
+ */
+export function buildOutputName(title, mediaUrl) {
+  const base = looksUntitled(title) ? siteFallbackBase(mediaUrl) : fileBaseName(title);
+  const hint = mediaUrlHint(mediaUrl);
+  const key = crypto.createHash("sha1").update(String(mediaUrl || "")).digest("hex").slice(0, 8);
+  const suffix = hint ? `${hint}-${key}` : key;
+  return `${base} [${suffix}]`;
+}
+
 /**
  * 下载：组装 yt-dlp 参数，逐行回调进度。
  * onProgress 收到统一结构 { stage, percent, bytes, totalBytes, speed, eta }
  */
-export async function download({ url, cfg, maxHeight, formatId = null, mergeAudio = false, cookieFile = null, referer = "", headers = {}, formatExpr = null, onProgress, onLog, signal }) {
+export async function download({ url, title = null, cfg, maxHeight, formatId = null, mergeAudio = false, cookieFile = null, referer = "", headers = {}, formatExpr = null, onProgress, onLog, signal }) {
   const yt = resolveYtDlp();
   if (!yt) throw new Error("yt-dlp 不可用，请先运行 npm run setup");
   const checked = validateTargetUrl(url);
@@ -143,7 +201,7 @@ export async function download({ url, cfg, maxHeight, formatId = null, mergeAudi
     "--progress-template",
     "download:PROG:%(progress._percent_str)s|%(progress.downloaded_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.eta)s",
     "--print", "after_move:FILE:%(filepath)s",
-    "-o", path.join(cfg.downloadDir, "%(title).180B [%(id)s].%(ext)s"),
+    "-o", path.join(cfg.downloadDir, `${buildOutputName(title, target)}.%(ext)s`),
     "--windows-filenames",
     ...(cookieFile ? ["--cookies", cookieFile] : []),
     ...(safeReferer ? ["--referer", safeReferer] : []),

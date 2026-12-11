@@ -29,6 +29,54 @@ export function unescapePageText(html) {
     .replace(/&#x2F;/gi, "/");
 }
 
+const TITLE_ENTITIES = {
+  "&amp;": "&",
+  "&lt;": "<",
+  "&gt;": ">",
+  "&quot;": '"',
+  "&#39;": "'",
+  "&#x27;": "'",
+  "&apos;": "'",
+  "&nbsp;": " ",
+  "&mdash;": "—",
+  "&ndash;": "–",
+  "&hellip;": "…",
+};
+
+export function decodeTitleEntities(input) {
+  return String(input || "").replace(/&[a-z#0-9x]+;/gi, (m) => TITLE_ENTITIES[m.toLowerCase()] ?? TITLE_ENTITIES[m] ?? m);
+}
+
+function stripTags(input) {
+  return String(input || "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+}
+
+/**
+ * 播放页标题：优先 og:title / twitter:title（站点给搜索引擎的「视频真名」），
+ * 其次正文 <h1>，最后才是 <title>（常带「- 某某影院」「在线观看」这类尾巴）。
+ * 纯函数，方便单测。
+ */
+export function extractPageTitle(html) {
+  const src = unescapePageText(html);
+  const metaRe = /<meta[^>]+(?:property|name)\s*=\s*["'](?:og:title|twitter:title)["'][^>]*>/gi;
+  for (const tag of String(src).match(metaRe) || []) {
+    const c = tag.match(/content\s*=\s*(?:"([^"]*)"|'([^']*)')/i);
+    const v = decodeTitleEntities(c?.[1] ?? c?.[2] ?? "").trim();
+    if (v) return v.slice(0, 200);
+  }
+  const h1 = src.match(/<h1[^>]*>([\s\S]{1,400}?)<\/h1>/i);
+  if (h1) {
+    const v = decodeTitleEntities(stripTags(h1[1])).trim();
+    if (v) return v.slice(0, 200);
+  }
+  const t = src.match(/<title[^>]*>([\s\S]{1,400}?)<\/title>/i);
+  if (t) {
+    const v = decodeTitleEntities(stripTags(t[1])).trim();
+    if (v) return v.slice(0, 200);
+  }
+  return "";
+}
+
 function mediaKind(url) {
   return /\.m3u8(?:$|[?#])/i.test(url) ? "hls" : "file";
 }
@@ -119,6 +167,19 @@ export async function collectPageMedia(pageUrl, { headers = {}, referer = "", ti
   return [];
 }
 
+/** 从 master 播放列表里取第一个变体的分辨率（单码率列表没有 STREAM-INF，返回 null） */
+function readVariantMeta(text) {
+  const line = String(text || "")
+    .split(/\r?\n/)
+    .find((l) => l.trim().startsWith("#EXT-X-STREAM-INF:"));
+  if (!line) return { height: null, bandwidth: null };
+  const attrs = line.slice(line.indexOf(":") + 1);
+  const get = (name) => (attrs.match(new RegExp(`${name}=("[^"]*"|[^,]*)`)) || [])[1]?.replace(/"/g, "");
+  const height = Number((get("RESOLUTION") || "").split("x")[1]) || null;
+  const bandwidth = Number(get("BANDWIDTH")) || null;
+  return { height, bandwidth };
+}
+
 /** 验证候选真的可下载：m3u8 要能读到 #EXTM3U，直链文件要 HEAD 到 2xx */
 export async function verifyMediaCandidate(candidate, { headers = {}, referer = "", timeoutMs = 15000 } = {}) {
   const reqHeaders = { "user-agent": headers["user-agent"] || "Mozilla/5.0", ...headers };
@@ -127,10 +188,13 @@ export async function verifyMediaCandidate(candidate, { headers = {}, referer = 
     if (candidate.kind === "hls") {
       const res = await fetchText(candidate.url, { headers: reqHeaders, timeoutMs, maxBytes: 64 * 1024 });
       if (!res.text.includes("#EXTM3U")) return null;
-      return { url: candidate.url, kind: "hls" };
+      const meta = readVariantMeta(res.text);
+      return { url: candidate.url, kind: "hls", height: meta.height, bandwidth: meta.bandwidth };
     }
     const head = await headRequest(candidate.url, { headers: reqHeaders, timeoutMs });
-    if (head.status >= 200 && head.status < 300) return { url: candidate.url, kind: "file" };
+    if (head.status >= 200 && head.status < 300) {
+      return { url: candidate.url, kind: "file", height: null, bandwidth: null };
+    }
   } catch {
     // 验证失败就当这个候选不可用，换下一个
   }
@@ -138,17 +202,41 @@ export async function verifyMediaCandidate(candidate, { headers = {}, referer = 
 }
 
 /**
- * 播放页 → 可下载媒体地址（带验证）。
+ * 播放页 → 全部可用媒体地址（验证过）。
+ * 同一个页面里可能既有多清晰度、又有多集（有些站把整季的 m3u8 都塞在一个页面里），
+ * 所以这里返回列表而不是单个地址，让上层能选、能展示给用户。
+ */
+export async function resolvePageMediaCandidates(pageUrl, opts = {}, { limit = 8 } = {}) {
+  const candidates = await collectPageMedia(pageUrl, opts);
+  if (!candidates.length) return [];
+  const out = [];
+  const seen = new Set();
+  for (const candidate of candidates.slice(0, limit)) {
+    const verified = await verifyMediaCandidate(candidate, opts);
+    if (!verified || seen.has(verified.url)) continue;
+    seen.add(verified.url);
+    out.push({ ...verified, order: out.length });
+  }
+  // HLS 优先；同类型里分辨率高的排前面；其余保持页面里的先后顺序（通常第一集在最前）
+  out.sort((a, b) => {
+    const ka = a.kind === "hls" ? 0 : 1;
+    const kb = b.kind === "hls" ? 0 : 1;
+    return ka - kb || (b.height || 0) - (a.height || 0) || a.order - b.order;
+  });
+  return out;
+}
+
+/** 默认选中的候选：第一路 HLS（或第一个可用地址） */
+export function pickDefaultMedia(candidates = []) {
+  return candidates.find((c) => c.kind === "hls") || candidates[0] || null;
+}
+
+/**
+ * 播放页 → 一个可下载媒体地址（带验证）。
  * 找不到返回 null，由调用方给出「扫描不到」的明确报错。
  */
 export async function resolvePageMedia(pageUrl, opts = {}) {
-  const candidates = await collectPageMedia(pageUrl, opts);
-  if (!candidates.length) return null;
-  for (const candidate of candidates.slice(0, 8)) {
-    const verified = await verifyMediaCandidate(candidate, opts);
-    if (verified) return verified;
-  }
-  return null;
+  return pickDefaultMedia(await resolvePageMediaCandidates(pageUrl, opts));
 }
 
 // 探测阶段解析出的「播放页 → 媒体地址」缓存：

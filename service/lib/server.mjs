@@ -286,11 +286,16 @@ export async function createServer({ overrides = {}, log = () => {} } = {}) {
           isLive: info.is_live,
           formats: shaped.formats,
           audio: shaped.audio,
+          mediaUrl: info.mediaUrl || null,
+          candidates: Array.isArray(info.candidates) ? info.candidates : [],
           recommended: recommendedOptions(info, { maxHeight: cfg.defaultMaxHeight }),
           defaultMaxHeight: cfg.defaultMaxHeight,
         };
-        probeCache.set(target, { at: Date.now(), payload });
-        trimProbeCache(probeCache);
+        // 播放页解析结果不缓存：同一个 URL 切集后页面内容会变，缓存会一直回放上一集
+        if (info.engine !== "page-hls") {
+          probeCache.set(target, { at: Date.now(), payload });
+          trimProbeCache(probeCache);
+        }
         return json(res, 200, payload);
       } catch (err) {
         const hint = /Unsupported URL|could not find any|Unable to extract/i.test(String(err?.message))

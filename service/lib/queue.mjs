@@ -179,6 +179,7 @@ export class DownloadQueue extends EventEmitter {
       }
       const result = await download({
         url: job.url,
+        title: job.title,
         cfg: this.cfg,
         maxHeight: job.maxHeight,
         formatId: job.formatId,
