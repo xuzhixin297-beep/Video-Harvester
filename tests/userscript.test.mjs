@@ -169,6 +169,98 @@ test("setServiceUrl 允许改地址且校验协议", () => {
   assert.equal(us.setServiceUrl("javascript:alert(1)"), false);
 });
 
+test("浏览器装配路径：boot() 在最小 DOM 桩上跑通，不抛异常", async () => {
+  const makeEl = (tag = "div") => ({
+    tagName: String(tag).toUpperCase(),
+    style: {},
+    dataset: {},
+    children: [],
+    className: "",
+    textContent: "",
+    title: "",
+    value: "",
+    href: "",
+    download: "",
+    disabled: false,
+    innerHTML: "",
+    appendChild(c) {
+      this.children.push(c);
+      return c;
+    },
+    append(...cs) {
+      this.children.push(...cs);
+    },
+    replaceChildren(...cs) {
+      this.children = cs;
+    },
+    addEventListener() {},
+    removeEventListener() {},
+    setAttribute() {},
+    getAttribute() {
+      return null;
+    },
+    querySelector() {
+      return makeEl();
+    },
+    querySelectorAll() {
+      return [];
+    },
+    attachShadow() {
+      return makeEl("shadow-root");
+    },
+    remove() {},
+    click() {},
+  });
+
+  const doc = {
+    readyState: "complete",
+    documentElement: makeEl("html"),
+    body: makeEl("body"),
+    head: makeEl("head"),
+    baseURI: "https://example.test/anime/01",
+    createElement: (t) => makeEl(t),
+    createDocumentFragment: () => makeEl("fragment"),
+    querySelector: () => makeEl(),
+    querySelectorAll: () => [],
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const win = { addEventListener() {}, prompt: () => null, open: () => ({}) };
+  win.top = win;
+  win.self = win;
+
+  const menuCommands = [];
+  const bootErrors = [];
+  const sandbox = {
+    console: { log: (...a) => console.log(...a), error: (...a) => bootErrors.push(a.map(String).join(" ")) },
+    URL,
+    AbortController,
+    setTimeout,
+    clearTimeout,
+    setInterval: () => 0,
+    clearInterval() {},
+    fetch: (...args) => globalThis.fetch(...args),
+    localStorage: { getItem: () => null, setItem() {} },
+    document: doc,
+    window: win,
+    unsafeWindow: win,
+    location: { href: "https://example.test/anime/01", hostname: "example.test" },
+    GM_registerMenuCommand: (label, fn) => {
+      menuCommands.push({ label, fn });
+    },
+  };
+  vm.createContext(sandbox);
+  assert.doesNotThrow(() => vm.runInContext(SOURCE, sandbox, { filename: "video-harvester.user.js" }));
+  assert.equal(sandbox.__VH_US__, undefined, "浏览器路径不应再导出测试钩子");
+
+  // 等 health 请求（async）落地，避免未处理拒绝
+  await new Promise((r) => setTimeout(r, 300));
+  assert.deepEqual(bootErrors, [], "boot() 不应吞掉异常：" + bootErrors.join(" | "));
+  assert.equal(menuCommands.length, 2, "应注册「开合面板」与「设置服务地址」两个菜单");
+  assert.ok(menuCommands.some((m) => m.label.includes("开合面板")));
+  assert.ok(doc.body.children.length >= 1, "脚本容器应挂到 body");
+});
+
 // 真实探针：只在 VH_LIVE=1 时跑（默认离线，保证 npm test 不依赖网络）
 test("真实链路：油猴脚本的 api() 能直连本地 9527 探针", { skip: process.env.VH_LIVE !== "1" }, async () => {
   const { us } = loadUserscript();

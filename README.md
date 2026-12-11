@@ -317,7 +317,7 @@ curl.exe -s -o NUL -w "%{http_code}`n" --path-as-is "http://127.0.0.1:9527/..%2f
 ```powershell
 npm run dev        # 服务热重载
 npm run build:web  # 重新构建面板（改 web/ 之后）
-npm test           # 单元测试 + 接口测试（当前 51 条全绿，另 1 条真实探针默认跳过）
+npm test           # 单元测试 + 接口测试（当前 52 条全绿，另 1 条真实探针默认跳过）
 npm run bench      # 本地测试台：现场 ffmpeg 转一套 1080p/720p HLS，起一个假"动画站"
 npm run package    # 构建面板 + 打扩展 zip 到 release/
 ```
@@ -372,7 +372,7 @@ npm run probe -- http://127.0.0.1:8099/video/master.m3u8   # 终端 B，验证�
 
 ## 版本记录
 
-- `v0.3.0` 新增**油猴脚本版**（`userscript/`）：一套引擎、三个客户端。任何浏览器（Tampermonkey / Violentmonkey）都能把页面视频交给本地引擎；fetch/XHR 嗅探 + `<video>`/`<source>` 扫描、GM_cookie 读取 HttpOnly Cookie、画质下拉、快捷键与管理器菜单、服务不可直连时回退 Web 面板；引擎 API 与安全闸零改动。新增 `tests/userscript.test.mjs`（10 条离线断言 + 1 条 `VH_LIVE=1` 真实探针），全套 51 条全绿。
+- `v0.3.0` 新增**油猴脚本版**（`userscript/`）：一套引擎、三个客户端。任何浏览器（Tampermonkey / Violentmonkey）都能把页面视频交给本地引擎；fetch/XHR 嗅探 + `<video>`/`<source>` 扫描、GM_cookie 读取 HttpOnly Cookie、画质下拉、快捷键与管理器菜单、服务不可直连时回退 Web 面板；引擎 API 与安全闸零改动。新增 `tests/userscript.test.mjs`（11 条离线断言，含最小 DOM 桩上的 boot 冒烟 + 1 条 `VH_LIVE=1` 真实探针），全套 52 条全绿。
 - `3f3baa6` 全仓复查小修：纯视频轨自动配音频、探测结果防二次整理（修 id/音轨丢失）、配置归一、暂停/恢复改为带 JSON 的 POST、下载地址改用探测结果、请求体超限 413、静态文件 realpath 校验、引擎版本缓存、扩展输出转义；新增 `tests/config.test.mjs`，41 条测试全绿。
 - `13db0b2` 安全加固：Host / Origin / Content-Type 三道闸、CORS 收口、URL/头/Cookie/路径清洗、下载目录白名单、限流、供应链 SHA256 校验、面板 CSP。
 - `93ee4b1` 双击 `start.cmd` 启动、换机部署章节、`--port` 空格写法修正、`.gitattributes` 锁 CRLF。
