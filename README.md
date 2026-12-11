@@ -1,6 +1,6 @@
 # Video Harvester · 视频抓取器
 
-把浏览器里正在播放的视频，以**原始最高分辨率**（1080p / 1440p / 2160p）保存成 MP4 到本地。
+把浏览器里正在播放的视频，以**原始最高分辨率**（1080p / 1440p / 2160p，支持到 8K）保存成 MP4 到本地。
 
 它由两部分组成：
 
@@ -13,11 +13,13 @@
 
 ---
 
-## 效果
+## 现在能做什么
 
-- 同一条 HLS 流里通常有 1080p / 720p / 480p 多档，面板会列出每一档并默认预选最高的，**下载的就是 1080p**，不是播放器降级后的画面。
-- 自动合并分离的音轨和视频轨（这是 1080p 以上 HLS 的常见做法），输出 `MP4 (H.264 + AAC)`，Windows 资源管理器/播放器都能直接播。
-- 支持并发队列、暂停/继续、重试、取消，失败会翻译成人话（403 / 需要登录 / 地区限制 / 受 DRM 保护 …）。
+- **真 1080p**：同一条 HLS 流里通常有 1080p / 720p / 480p 多档，面板会列出每一档并预选最高档，下载的是源文件画质，不是播放器降级后的画面。
+- **声音不会丢**：1080p 以上 HLS 常把音视频拆成两条轨。你选"纯视频"档时，面板自动追配最佳音轨（`+bestaudio/best`）再合并，不会下出一个没声音的 MP4。
+- **高到 8K**：探测到 4320p 会显示「8K 4320p」（2160p 显示 4K，1440p 显示 2K）。「最佳画质」交给 yt-dlp 自己挑。
+- **批量与队列**：多行地址一次入队；并发数、暂停/继续、单任务重试、取消、打开文件；失败原因翻译成人话（403 / 需要登录 / 地区限制 / 受 DRM 保护 …）。
+- **换机器能跑**：仓库自带 `start.cmd`，首次启动自动补齐 yt-dlp 与 ffmpeg。
 
 ---
 
@@ -26,7 +28,7 @@
 ### 0. 前置
 
 - Windows 10/11（macOS / Linux 也能跑，脚本按 Node 跨平台写，个别路径提示是 Windows 写法）
-- **Node.js ≥ 22**（推荐 24）
+- **Node.js ≥ 22**（推荐 24；`npm start` 与 `npm test` 都用它）
 - 磁盘留够空间：一部 24 分钟 1080p 动画约 400–900 MB
 
 ### 1. 准备引擎（装依赖是可选的）
@@ -67,7 +69,7 @@ npm start -- --proxy http://127.0.0.1:7890 # 全局走代理下载
 
 扩展是标准 MV3，Chrome、Microsoft Edge、以及任何 Chromium 内核浏览器都能直接用，不用改任何代码。
 
-**Microsoft Edge**（推荐给日常追番的那台电脑）：
+**Microsoft Edge**：
 
 1. 地址栏输入 `edge://extensions` 回车；
 2. 左下角打开「开发人员模式」；
@@ -76,7 +78,7 @@ npm start -- --proxy http://127.0.0.1:7890 # 全局走代理下载
 
 **Chrome**：`chrome://extensions` → 右上角打开「开发者模式」→「加载已解压的扩展程序」→ 选 `extension/` 目录。
 
-装好后浏览器右上角会出现 🎬 图标（可以在拼图菜单里把它钉到工具栏）。Edge 会在工具栏显示同一个图标，弹窗和 Cookie 抓取的行为与 Chrome 完全一致。
+装好后浏览器右上角会出现 🎬 图标（可以在拼图菜单里把它钉到工具栏）。
 
 ### 4. 用起来
 
@@ -106,7 +108,7 @@ npm start -- --proxy http://127.0.0.1:7890 # 全局走代理下载
 
 直链（省两步点击）：`https://github.com/xuzhixin297-beep/Video-Harvester/archive/refs/heads/main.zip`
 
-**方式 B（github.com 打不开时）**：在已经跑通的电脑上把仓库文件夹（或这个 ZIP）用 U 盘 / 网盘拷过去，效果完全一样；`vendor/`、`node_modules/`、`web/dist/` 都可以不带，目标机首次启动会自己补。
+**方式 B（github.com 打不开时）**：在已经跑通的电脑上把仓库文件夹（或这个 ZIP）用 U 盘 / 网盘拷过去，效果完全一样；`vendor/`、`node_modules/`、`web/dist/` 都可以不带，目标机首次启动会自己补（`web/dist` 需要你自己 `npm run build:web`，不构建也能用扩展抓）。
 
 **方式 C**：`git clone https://github.com/xuzhixin297-beep/Video-Harvester.git`。
 
@@ -151,10 +153,11 @@ npm run build:web
 
 ### 6. 换机器后要注意的几件事
 
-- **下载目录在各自机器上**：默认 `<仓库目录>\downloads`，不是共享的；想改在面板「设置」里改。
+- **下载目录在各自机器上**：默认 `<仓库目录>\downloads`，不是共享的；想改在面板「设置」里改（必须是绝对路径，比如 `D:\Videos`）。
 - **登录态不跟仓库走**：在目标站的浏览器里重新登录一次，扩展才会把 Cookie 带上。
 - **端口**：两台电脑各跑各的没问题；同一台机器重复启动会提示端口占用，用 `npm start -- --port 9600` 换一个。
 - **服务必须先开着**，扩展才能探测；浏览器先开、服务后开也行，点扩展的「重新探测」即可。
+- **扩展更新**：替换 `extension/` 里的文件后，到扩展管理页点一下该扩展的「重新加载」。
 
 ---
 
@@ -202,6 +205,14 @@ npm run probe -- "https://example.com/anime/01"
 
 HLS 是分片下载，进度条对"总大小未知"的流是估算值。慢一般是站点限速或代理问题。
 
+**下载出来的视频没有声音**
+
+以前的版本会这样（选了纯视频轨却没配音频）。现在选「纯视频」档会自动追配最佳音轨；如果个别站点连音频轨都探测不到，改选「最佳画质」重试。
+
+**设置里填相对路径被拒绝**
+
+下载目录只接受**绝对路径**（比如 `D:\Videos` 或 `E:\Video Harvester\downloads`）。填相对路径会被服务端拒绝，这是防止路径逃逸的设计，不是 bug。
+
 **双击 `start.cmd` 窗口一闪而过**
 
 说明启动阶段就报错了（最常见是没装 Node.js，或没装引擎又没网）。用「开始菜单 → 终端」`cd` 到目录后敲 `npm start`，错误会留在屏幕上。
@@ -212,40 +223,44 @@ HLS 是分片下载，进度条对"总大小未知"的流是估算值。慢一�
 
 ---
 
-## 安全边界与防护
+## 安全边界与防护（详细指引）
 
 这个工具的定位是「只抓我自己有权看的视频」，所以安全设计的目标很具体：**你在正经站看动画时，别让不正经站反过来摸到你的电脑。**
 
-### 威胁模型（它防的是什么）
+先给结论：
 
-| 威胁 | 说明 |
-| --- | --- |
-| 恶意网页 CSRF | 你开着一个恶意页面，它偷偷向 `127.0.0.1:9527` 发请求，想改你的下载目录、让工具去下载它指定的文件、或读取你的任务列表 |
-| DNS rebinding | 恶意域名解析到 `127.0.0.1`，绕过"只监听本机"的假设，把面板当成普通网站访问 |
-| 供应链投毒 | 首次启动要下载 yt-dlp / ffmpeg，如果下载通道被劫持，二进制就可能被换掉 |
-| 路径逃逸 | 通过 `open` / `reveal` / 下载目录配置，让工具去打开或写入系统目录、启动文件夹、网络共享 |
+1. 它不会让你"更容易被黑"。面板只监听 `127.0.0.1`，不开放端口给局域网/外网；网页想操控它，得同时过 Host、Origin、Content-Type 三道闸，正常网页做不到。
+2. 它主动做了几层防护：CSRF / DNS rebinding / 参数注入 / 路径逃逸 / 供应链投毒，都有对应的校验或清洗；`npm test` 里有一份安全回归测试。
+3. 它的边界也很清楚：它防不了"你自己把可疑链接/Cookie 交进来"、防不了浏览器本身被挂马、防不了你需要管理员权限才能装的恶意软件。它不是杀软，是"把工具本身的攻击面收窄"。
 
-它**不防**的：你亲手把可疑的 Cookie/URL 交给它、你访问的站点本身给你下木马（那是浏览器和杀软的事）、以及任何需要管理员权限的恶意软件。
+### 它防的是什么（威胁模型）
 
-### 已实现的防护
+| 威胁 | 具体场景 | 本工具的应对 |
+| --- | --- | --- |
+| 恶意网页 CSRF | 你开着一个恶意页面，它偷偷向 `127.0.0.1:9527` 发请求，想改你的下载目录、让工具去下载它指定的文件、或读取你的任务列表 | 写接口强制 `application/json`（跨站 simple request 发不出这个头，要发就得 preflight，而 preflight 会被 Origin 白名单挡掉）；Origin 不在白名单一律 403；CORS 只对面板/扩展回显 |
+| DNS rebinding | 恶意域名解析到 `127.0.0.1`，让"网页"被浏览器当成同源，从而读面板数据 | 所有请求校验 `Host` 头，只认 `127.0.0.1 / localhost / ::1`；`evil.com` 解析到本机也只会拿到 403 |
+| 参数注入 | 视频地址里塞 `-o`、`--exec` 之类的内容，试图让 yt-dlp 执行额外命令或写到任意路径 | URL 只允许 `http(s)`、禁止 `-` 开头/空白/控制符/内嵌账号密码；调 yt-dlp 时参数用数组直接传（不经过 shell），并在末尾加 `--` 终止选项解析 |
+| 路径逃逸 | 通过 `open` / `reveal` / 下载目录配置，让工具去打开或写系统目录、启动文件夹、网络共享 | 下载目录必须是绝对路径且不能是系统目录/启动文件夹/UNC 网络路径；`open` / `reveal` 只允许操作下载目录内的真实文件（realpath 校验，符号链接也挡） |
+| Cookie 文件注入 | Cookie 值里带换行，往 Netscape cookie 文件里塞伪造条目 | Cookie 名/值里的换行与控制符直接丢弃；cookie 文件随机命名、权限 0600、启动时清理 6 小时前的临时文件 |
+| 供应链投毒 | 首次启动要下载 yt-dlp / ffmpeg，如果下载通道被劫持，二进制可能被换 | yt-dlp 下载后对照官方 `SHA2-256SUMS` 校验 SHA256，不符立即删除并报错；ffmpeg 拿得到官方 `.sha256` 就校验，拿不到只在日志里警告；`VH_SKIP_CHECKSUM=1` 可显式跳过（不推荐） |
+| 资源耗尽 | 大量请求 / 超大 body / 超时请求把内存或进程打满 | 写接口每 IP 120 次/分钟、探测 20 次/分钟；请求体 ≤256 KB（超限返回 413 并断开）；探测缓存 50 条、30 分钟过期；下载子进程有超时与取消信号 |
+| 扩展自身 | 站点 `<title>` 或缩略图地址里藏 HTML/脚本，污染扩展弹窗 | 扩展里所有来自页面的文本（标题、上传者、类型、媒体列表）都做 HTML 转义；缩略图/favicon 只允许 `http(s)`；manifest CSP 限 `script-src 'self'`；缩略图带 `referrerPolicy="no-referrer"` |
 
-- **Host 校验**：只接受 `127.0.0.1` / `localhost` / `::1` 的 Host 头，`evil.com` 解析到本机也会被 403（挡 DNS rebinding）。
-- **Origin 白名单**：带 Origin 的请求只放行本面板（回环地址任意端口）和 `chrome-extension://`；网页的 Origin 改不了，跨站读/写直接 403。
-- **写接口强制 `application/json`**：跨站 simple request 发不出这个 Content-Type，要 preflight 就会被上一条挡掉；同时每次写操作限流（120 次/分钟）。
-- **CORS 收口**：不再无脑 `access-control-allow-origin: *`，只对白名单 Origin 回显，`/api/config`、`/api/jobs` 这类信息不再能被任意网页跨站读取。
-- **输入清洗**：URL 只允许 http(s)、禁止 `-` 开头和空白/控制符、禁止带账号密码；请求头白名单 + 禁 hop-by-hop 头；Cookie 清掉换行（防止往 netscape 文件里注入条目）；`yt-dlp` 参数用数组传递并以 `--` 终止，杜绝参数注入。
-- **路径收口**：`open` / `reveal` / `open-dir` 只能操作下载目录内的真实文件（挡 UNC 路径和目录逃逸）；下载目录不允许设成系统目录、启动文件夹、网络路径。
-- **资源保护**：探测接口 20 次/分钟、请求体 ≤256 KB、探测缓存上限 50 条（30 分钟过期）、启动时清理 6 小时前的临时 Cookie 文件（cookie 文件权限 0600、随机文件名）。
-- **供应链校验**：yt-dlp 下载后对照官方 `SHA2-256SUMS` 校验 SHA256，不符即删除并报错；ffmpeg 拿得到 `.sha256` 就校验，拿不到只警告（`VH_SKIP_CHECKSUM=1` 可显式跳过）。
-- **面板与扩展自身**：面板响应带严格 CSP（`script-src 'self'`、`object-src 'none'`、`frame-ancestors 'none'`）与 `nosniff`；扩展 manifest 限制 `script-src 'self'`；缩略图加载带 `referrerPolicy="no-referrer"`，不给第三方站送 Referer。
+### 为什么"网页发不出能骗过它的请求"
 
-### 你可以自己检查
+浏览器的同源策略决定了三件网页**改不了**的事：
+
+- 它改不了 `Host` 头——`Host` 由浏览器按 URL 填，网页脚本无法自定义；
+- 它改不了 `Origin` 头——跨站请求的 `Origin` 是浏览器写的真实来源，脚本不能伪造成 `http://127.0.0.1:9527`；
+- 它发不出 `Content-Type: application/json` 的"简单请求"——带这个类型的跨站请求必须先过 CORS preflight，而 preflight 会被 Origin 白名单直接 403。
+
+所以就算你开着恶意页面，它最多能发一个"看起来像普通表单提交"的请求，而那种请求过不了上面任意一道闸。
+
+### 你可以自己检查（三条命令）
 
 ```powershell
 npm test   # 含 tests/security.test.mjs：Host/Origin/Content-Type 三道闸、目录校验、注入清洗
-```
 
-```powershell
 # 1) 伪造 Host（模拟 DNS rebinding）→ 应 403
 curl.exe -s -o NUL -w "%{http_code}`n" -H "Host: evil.example" http://127.0.0.1:9527/api/health
 
@@ -256,7 +271,29 @@ curl.exe -s -o NUL -w "%{http_code}`n" -H "Origin: https://evil.example" http://
 curl.exe -s -o NUL -w "%{http_code}`n" -X POST -H "Content-Type: text/plain" --data "{}" http://127.0.0.1:9527/api/config
 ```
 
-三条都不是 `200`，就说明闸门在工作。
+三条都不是 `200`，就说明闸门在工作。再补一条边界检查：
+
+```powershell
+# 4) 试图用 .. 跳出静态目录 → 应 403
+curl.exe -s -o NUL -w "%{http_code}`n" --path-as-is "http://127.0.0.1:9527/..%2f..%2fconfig.json"
+```
+
+### 它防不了的（请心里有数）
+
+- **你自己把可疑 URL/Cookie 喂进来**：如果站点给的播放地址本身指向恶意内容，工具会照下（它只校验地址格式，不判断内容善恶）。
+- **浏览器/系统被入侵**：那是杀软、浏览器沙箱、系统更新的事，超出本工具范围。
+- **需要管理员权限的恶意软件**：本工具不装服务、不写注册表、不要求管理员。
+- **站点用 DRM/加密**：工具会明确报错，不会去破解。
+
+### 发现异常时怎么排查
+
+1. 先看面板日志（启动终端窗口）里有没有你没发起过的探测/下载记录；
+2. 跑一遍上面四条自检命令，确认闸门还在；
+3. 检查 `config.json` 里的 `downloadDir` / `networkProxy` 有没有被改过；
+4. 怀疑二进制被换过：删掉 `vendor/` 重新 `npm run setup`，哈希校验会重新跑；
+5. 实在不放心：关掉服务（Ctrl+C）、删掉 `vendor/` 与 `config.local.json`、重新从 GitHub 拉一份。
+
+另外，工具的 Cookie 只存在内存和临时 cookie 文件里（随机名、0600、6 小时清理），不会持久化到仓库；但**浏览器自己的 Cookie 是你登录态的钥匙**，这与本工具无关。
 
 ---
 
@@ -265,7 +302,7 @@ curl.exe -s -o NUL -w "%{http_code}`n" -X POST -H "Content-Type: text/plain" --d
 ```powershell
 npm run dev        # 服务热重载
 npm run build:web  # 重新构建面板（改 web/ 之后）
-npm test           # 单元测试 + 接口测试
+npm test           # 单元测试 + 接口测试（当前 41 条全绿）
 npm run bench      # 本地测试台：现场 ffmpeg 转一套 1080p/720p HLS，起一个假"动画站"
 npm run package    # 构建面板 + 打扩展 zip 到 release/
 ```
@@ -277,10 +314,10 @@ service/            本地服务（Node 原生 http，无框架）
   cli.mjs           启动入口 / 优雅退出
   probe.mjs         命令行探测
   lib/
-    config.mjs      配置合并（config.json + config.local.json）
-    binaries.mjs    yt-dlp / ffmpeg 解析与下载
-    formats.mjs     格式解析、去重、选择器、m3u8 master 解析
-    ytdlp.mjs       yt-dlp 调用、Cookie 转换、进度解析
+    config.mjs      配置合并（config.json + config.local.json）与归一
+    binaries.mjs    yt-dlp / ffmpeg 解析、下载、哈希校验、版本缓存
+    formats.mjs     格式解析、去重、选择器、m3u8 master 解析、探测结果整理
+    ytdlp.mjs       yt-dlp 调用、Cookie 转换、进度解析、音轨追配
     queue.mjs       下载队列（并发/暂停/取消/重试 + 事件）
     security.mjs    Host/Origin/CORS/URL/头/Cookie/路径/目录校验与限流
     server.mjs      HTTP API + SSE + 静态面板
@@ -293,10 +330,10 @@ tests/              单元与接口测试、本地测试台
 API 一览（全部 JSON；CORS 只对面板/扩展回显，带 Origin 的网页请求一律 403）：
 
 ```
-GET  /api/health             版本、路径、目录可写性
+GET  /api/health             版本、路径、目录可写性、引擎版本（60s 缓存）
 GET  /api/hello              扩展发现服务用
-POST /api/probe              探测（可带 cookie/headers）
-POST /api/download           入队（maxHeight / formatId）
+POST /api/probe              探测（可带 cookie/headers；返回 formats/audio/recommended）
+POST /api/download           入队（maxHeight / formatId / mergeAudio）
 GET  /api/jobs               队列 + 统计
 GET  /api/events             SSE：job / removed / hello
 POST /api/jobs/:id/cancel|retry
@@ -314,6 +351,15 @@ POST /api/queue/pause|resume
 npm run bench                      # 终端 A
 npm run probe -- http://127.0.0.1:8099/video/master.m3u8   # 终端 B，验证探测
 ```
+
+---
+
+## 版本记录
+
+- `3f3baa6` 全仓复查小修：纯视频轨自动配音频、探测结果防二次整理（修 id/音轨丢失）、配置归一、暂停/恢复改为带 JSON 的 POST、下载地址改用探测结果、请求体超限 413、静态文件 realpath 校验、引擎版本缓存、扩展输出转义；新增 `tests/config.test.mjs`，41 条测试全绿。
+- `13db0b2` 安全加固：Host / Origin / Content-Type 三道闸、CORS 收口、URL/头/Cookie/路径清洗、下载目录白名单、限流、供应链 SHA256 校验、面板 CSP。
+- `93ee4b1` 双击 `start.cmd` 启动、换机部署章节、`--port` 空格写法修正、`.gitattributes` 锁 CRLF。
+- `17498f7` 扩展错误提示兼容 `edge://` 页面。
 
 ---
 
