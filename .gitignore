@@ -1,9 +1,12 @@
 node_modules/
 web/node_modules/
 
-# 面板构建产物
+# web/dist 是随仓库发布的构建产物：clone 下来直接 start.cmd 就有面板，
+# 不需要 npm install。改了 web/ 源码后用 `npm run build:web` 重新生成并一起提交。
+# 其它地方出现的 dist/ 仍视为临时产物
 dist/
-web/dist/
+!web/dist/
+!web/dist/**
 
 # 下载的视频（本地保留目录，不上传）
 downloads/*

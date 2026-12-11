@@ -38,7 +38,7 @@
 npm run setup      # 自动把 yt-dlp 和 ffmpeg 下载到 vendor/
 ```
 
-服务和扩展**都不依赖 npm 包**，所以只要引擎就位就能抓视频；`npm install` 只在你要构建 Web 面板或跑测试时才需要。首次 `npm start` 发现引擎缺失也会自动下载，`npm run setup` 只是把这一步提前、看得更清楚。
+服务和扩展**都不依赖 npm 包**，所以只要引擎就位就能抓视频；`npm install` 只在你要**重建** Web 面板或跑测试时才需要（仓库里已经带好构建好的面板）。首次 `npm start` 发现引擎缺失也会自动下载，`npm run setup` 只是把这一步提前、看得更清楚。
 
 `setup` 会从 GitHub / gyan.dev 下载两个二进制（约 150 MB）。已经装过 ffmpeg 也可以手动放进 `vendor/`：
 
@@ -116,7 +116,7 @@ Firefox / Safari 或者不方便装扩展的机器：装 [Tampermonkey](https://
 
 直链（省两步点击）：`https://github.com/xuzhixin297-beep/Video-Harvester/archive/refs/heads/main.zip`
 
-**方式 B（github.com 打不开时）**：在已经跑通的电脑上把仓库文件夹（或这个 ZIP）用 U 盘 / 网盘拷过去，效果完全一样；`vendor/`、`node_modules/`、`web/dist/` 都可以不带，目标机首次启动会自己补（`web/dist` 需要你自己 `npm run build:web`，不构建也能用扩展抓）。
+**方式 B（github.com 打不开时）**：在已经跑通的电脑上把仓库文件夹（或这个 ZIP）用 U 盘 / 网盘拷过去，效果完全一样；`vendor/`、`node_modules/` 都可以不带，目标机首次启动会自己补。`web/dist`（面板）已经随仓库带好，不需要构建。
 
 **方式 C**：`git clone https://github.com/xuzhixin297-beep/Video-Harvester.git`。
 
@@ -148,16 +148,18 @@ npm run setup -- --proxy http://127.0.0.1:7890
 
 见上面「[3. 装扩展](#3-装扩展chrome--edge-都行)」：`edge://extensions` → 开发人员模式 → 加载解压缩的扩展 → 选这台机器上的 `extension/` 目录。
 
-### 5. 可选：Web 面板
+### 5. Web 面板（已经带好了，不用构建）
 
-不构建面板也能抓（扩展足够用）。想要队列、暂停、批量下载这些面板功能，再执行：
+`web/dist` 是随仓库发布的构建产物，`start.cmd` 启动后直接打开 <http://127.0.0.1:9527/> 就是完整面板：解析、选清晰度、队列、暂停、批量、进度、打开文件。
+
+只有一种情况需要 Node 的构建链——你改了 `web/` 里的前端源码，想重新生成面板：
 
 ```powershell
 npm install
 npm run build:web
 ```
 
-然后刷新 <http://127.0.0.1:9527/>。
+> `npm install` 报 `UnauthorizedAccess` / `无法加载文件 npm.ps1` 是 PowerShell 执行策略挡住脚本，不是 npm 坏了：改用 `npm.cmd install`，或者先 `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`。详见 [常见问题](#常见问题)。
 
 ### 6. 换机器后要注意的几件事
 
@@ -234,6 +236,26 @@ HLS 是分片下载，进度条对"总大小未知"的流是估算值。慢一�
 **双击 `start.cmd` 窗口一闪而过**
 
 说明启动阶段就报错了（最常见是没装 Node.js，或没装引擎又没网）。用「开始菜单 → 终端」`cd` 到目录后敲 `npm start`，错误会留在屏幕上。
+
+**`npm install` 报 `无法加载文件 …\npm.ps1`（UnauthorizedAccess / 禁止运行脚本）**
+
+两种原因叠加在一起，跟项目没关系：
+
+1. PowerShell 的执行策略禁止运行 `.ps1` 脚本——`npm` 命令在 PowerShell 里其实先命中 `npm.ps1`；
+2. 你的 PATH 里可能有一个已经删掉的旧 Node 副本（例如 `C:\New Folder`）排在前面，`npm` 指向了不存在的脚本。
+
+修法二选一：
+
+```powershell
+# A. 绕过 .ps1，直接用批处理入口（不改系统设置）
+npm.cmd install
+npm.cmd run build:web
+
+# B. 一次修好策略（不需要管理员）
+Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
+```
+
+若 `npm -v` 仍指向旧路径，用 `where.exe npm` 看第一行，把那条失效的目录从「环境变量 → 用户变量 Path」里删掉，或直接用 Node 的完整路径调用（如 `& "E:\Node.js\npm.cmd" install`）。
 
 **`start.cmd` 窗口里中文变成乱码**
 
@@ -375,6 +397,7 @@ npm run probe -- http://127.0.0.1:8099/video/master.m3u8   # 终端 B，验证�
 
 ## 版本记录
 
+- `v0.3.1` 面板构建产物 `web/dist` 入库：clone / 下载 ZIP 下来直接 `start.cmd` 就有完整面板，不再需要 `npm install`（改前端源码才需要重建）；同步修正「快速开始」「换机」里“面板要自己构建”的说明，新增 `tests/dist.test.mjs` 防止产物缺失或引用失效。
 - `v0.3.0` 新增**油猴脚本版**（`userscript/`）：一套引擎、三个客户端。任何浏览器（Tampermonkey / Violentmonkey）都能把页面视频交给本地引擎；fetch/XHR 嗅探 + `<video>`/`<source>` 扫描、GM_cookie 读取 HttpOnly Cookie、画质下拉、快捷键与管理器菜单、服务不可直连时回退 Web 面板；引擎 API 与安全闸零改动。新增 `tests/userscript.test.mjs`（11 条离线断言，含最小 DOM 桩上的 boot 冒烟 + 1 条 `VH_LIVE=1` 真实探针），全套 52 条全绿。
 - `3f3baa6` 全仓复查小修：纯视频轨自动配音频、探测结果防二次整理（修 id/音轨丢失）、配置归一、暂停/恢复改为带 JSON 的 POST、下载地址改用探测结果、请求体超限 413、静态文件 realpath 校验、引擎版本缓存、扩展输出转义；新增 `tests/config.test.mjs`，41 条测试全绿。
 - `13db0b2` 安全加固：Host / Origin / Content-Type 三道闸、CORS 收口、URL/头/Cookie/路径清洗、下载目录白名单、限流、供应链 SHA256 校验、面板 CSP。
