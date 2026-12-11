@@ -9,8 +9,10 @@ import {
   listJobs,
   openDownloadDir,
   openJob,
+  pauseQueue,
   probe,
   removeJob,
+  resumeQueue,
   retryJob,
   revealJob,
   saveConfig,
@@ -32,7 +34,7 @@ export default function App() {
   const [probing, setProbing] = useState(false);
   const [probeData, setProbeData] = useState(null);
   const [probeError, setProbeError] = useState(null);
-  const [selection, setSelection] = useState({ maxHeight: 1080, formatId: null, label: "1080p" });
+  const [selection, setSelection] = useState({ maxHeight: 1080, formatId: null, mergeAudio: false, label: "1080p" });
   const [showSettings, setShowSettings] = useState(false);
   const [toasts, setToasts] = useState([]);
   const [paused, setPaused] = useState(false);
@@ -85,9 +87,15 @@ export default function App() {
     };
     start();
     timer = setInterval(() => {
-      // EventSource 断线由浏览器自动重连；这里只兜底刷新统计
+      // SSE 断线时兜底对账（顺便刷新统计）；EventSource 重连成功会自动恢复实时推送
       if (document.hidden) return;
-    }, 30000);
+      listJobs()
+        .then(({ jobs: list, stats: s }) => {
+          setJobs(Object.fromEntries(list.map((j) => [j.id, j])));
+          setStats(s);
+        })
+        .catch(() => {});
+    }, 20000);
     return () => {
       clearInterval(timer);
       off?.();
@@ -132,6 +140,7 @@ export default function App() {
       setSelection({
         maxHeight: preferred?.maxHeight ?? null,
         formatId: null,
+        mergeAudio: false,
         label: preferred?.label || "最佳画质",
       });
     } catch (err) {
@@ -162,12 +171,15 @@ export default function App() {
       probeData.engine === "yt-dlp" && /^[A-Za-z0-9_-]+$/.test(rawId) ? rawId : null;
     try {
       await startDownload({
-        url: probeData.webpageUrl || probeData.url || input,
+        // 优先用探测时真正解析到的地址（可能是页面里挖出来的 m3u8），
+        // 输入框可能已经被用户改过，不能拿它兜底
+        url: probeData.url || probeData.webpageUrl || input,
         title: probeData.title,
         thumbnail: probeData.thumbnail,
         webpageUrl: probeData.webpageUrl,
         maxHeight: sel.maxHeight,
         formatId,
+        mergeAudio: sel.mergeAudio === true,
         referer: probeData.referer,
         headers: probeData.headers,
         cookies: probeData.cookies,
@@ -196,7 +208,8 @@ export default function App() {
 
   const handlePauseAll = async () => {
     try {
-      await fetch(`/api/queue/${paused ? "resume" : "pause"}`, { method: "POST" });
+      if (paused) await resumeQueue();
+      else await pauseQueue();
       setPaused(!paused);
       toast(paused ? "队列已恢复" : "队列已暂停（不影响正在下载的）", "info");
     } catch (err) {

@@ -110,6 +110,7 @@ function normalizeInfo(info, shaped) {
     formats,
     audio: shaped.audio,
     bestAudioId: shaped.bestAudioId,
+    shaped: true, // 已经整理过，上层不要再 shapeFormats 一遍
   };
 }
 
@@ -117,7 +118,7 @@ function normalizeInfo(info, shaped) {
  * 下载：组装 yt-dlp 参数，逐行回调进度。
  * onProgress 收到统一结构 { stage, percent, bytes, totalBytes, speed, eta }
  */
-export async function download({ url, cfg, maxHeight, formatId = null, cookieFile = null, referer = "", headers = {}, formatExpr = null, onProgress, onLog, signal }) {
+export async function download({ url, cfg, maxHeight, formatId = null, mergeAudio = false, cookieFile = null, referer = "", headers = {}, formatExpr = null, onProgress, onLog, signal }) {
   const yt = resolveYtDlp();
   if (!yt) throw new Error("yt-dlp 不可用，请先运行 npm run setup");
   const checked = validateTargetUrl(url);
@@ -127,7 +128,7 @@ export async function download({ url, cfg, maxHeight, formatId = null, cookieFil
   const safeHeaders = sanitizeHeaders(headers);
   ensureDir(cfg.downloadDir);
 
-  const fmt = formatExpr || formatSelector({ maxHeight, formatId, container: cfg.container });
+  const fmt = formatExpr || formatSelector({ maxHeight, formatId, mergeAudio, container: cfg.container });
   const args = [
     ...commonArgs(cfg),
     "-f", fmt,
@@ -200,8 +201,12 @@ export async function download({ url, cfg, maxHeight, formatId = null, cookieFil
  * 选片格式：在 maxHeight 上限内优先「视频轨 + 最佳音频」，并优先 AVC/H.264
  * （兼容性最好，1080p 动画足够用；想要更高码率可在面板选“最佳画质”）。
  */
-export function formatSelector({ maxHeight, formatId, container = "mp4" }) {
-  if (formatId) return formatId;
+export function formatSelector({ maxHeight, formatId, container = "mp4", mergeAudio = false }) {
+  if (formatId) {
+    if (!mergeAudio) return formatId;
+    // 纯视频轨（如 137）单独下载会得到静音视频：自动带上最佳音频轨再合并
+    return `${formatId}+bestaudio/best`;
+  }
   const h = maxHeight ? `[height<=${maxHeight}]` : "";
   return [
     `bv*${h}+ba`,

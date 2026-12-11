@@ -36,6 +36,15 @@ test("enqueue 缺少地址时报错", () => {
   assert.throws(() => q.enqueue({ title: "无地址" }), /缺少视频地址/);
 });
 
+test("enqueue 记住 mergeAudio 标记（纯视频轨自动配音）", () => {
+  const q = makeQueue();
+  const job = q.enqueue({ ...sample, formatId: "137", mergeAudio: true });
+  assert.equal(job.formatId, "137");
+  assert.equal(job.mergeAudio, true);
+  const plain = q.enqueue({ url: "https://example.com/video/6" });
+  assert.equal(plain.mergeAudio, false);
+});
+
 test("cancel 排队中的任务立即变 cancelled", () => {
   const q = makeQueue();
   const job = q.enqueue(sample);

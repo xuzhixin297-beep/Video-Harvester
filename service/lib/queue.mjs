@@ -1,7 +1,7 @@
 import { EventEmitter } from "node:events";
 import path from "node:path";
 import fs from "node:fs";
-import { download } from "./ytdlp.mjs";
+import { download, writeCookieFile } from "./ytdlp.mjs";
 import { ensureDir } from "./config.mjs";
 
 const TERMINAL = new Set(["done", "error", "cancelled"]);
@@ -56,6 +56,7 @@ export class DownloadQueue extends EventEmitter {
       webpageUrl: input.webpageUrl || input.url,
       maxHeight: input.maxHeight ?? this.cfg.defaultMaxHeight,
       formatId: input.formatId || null,
+      mergeAudio: input.mergeAudio === true,
       referer: input.referer || "",
       headers: input.headers || {},
       cookies: input.cookies || "",
@@ -162,14 +163,17 @@ export class DownloadQueue extends EventEmitter {
     let cookieFile = null;
     try {
       if (job.cookies) {
-        const { writeCookieFile } = await import("./ytdlp.mjs");
-        cookieFile = writeCookieFile(tmpDir, job.cookies, job.referer || "");
+        // cookie 文件按站点域名生成（而不是 referer：referer 是带路径的 URL，不是域）
+        let domain = "";
+        try { domain = new URL(job.url).hostname; } catch {}
+        cookieFile = writeCookieFile(tmpDir, job.cookies, domain);
       }
       const result = await download({
         url: job.url,
         cfg: this.cfg,
         maxHeight: job.maxHeight,
         formatId: job.formatId,
+        mergeAudio: job.mergeAudio,
         cookieFile,
         referer: job.referer,
         headers: job.headers,
@@ -232,7 +236,9 @@ export class DownloadQueue extends EventEmitter {
     } finally {
       if (cookieFile) { try { fs.unlinkSync(cookieFile); } catch {} }
       this.running.delete(job.id);
-      this.emit("job:finished", this.jobs.get(job.id));
+      // 任务可能在下载途中被 remove() 删掉，此时不再发 finished（否则前端收到 undefined）
+      const current = this.jobs.get(job.id);
+      if (current) this.emit("job:finished", current);
       this.pump();
     }
   }

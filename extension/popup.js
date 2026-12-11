@@ -1,4 +1,4 @@
-﻿import { apiCall, detectBase, readCookies } from "./common.js";
+import { apiCall, detectBase, readCookies } from "./common.js";
 
 const $ = (id) => document.getElementById(id);
 let base = null;
@@ -87,8 +87,9 @@ async function loadPage() {
   $("pageSection").classList.remove("hidden");
   const card = $("pageCard");
   card.innerHTML = "";
-  const thumb = tab.favIconUrl
-    ? `<img class="page-thumb" src="${tab.favIconUrl}" alt="">`
+  const fav = safeImage(tab.favIconUrl);
+  const thumb = fav
+    ? `<img class="page-thumb" src="${escapeHtml(fav)}" alt="">`
     : `<div class="page-thumb-ph">🎬</div>`;
   card.innerHTML = `
     ${thumb}
@@ -121,8 +122,9 @@ async function loadPage() {
   }
 
   const data = pageInfo;
+  const pageThumb = safeImage(data.thumbnail);
   card.innerHTML = `
-    ${data.thumbnail ? `<img class="page-thumb" src="${data.thumbnail}" alt="">` : thumb}
+    ${pageThumb ? `<img class="page-thumb" src="${escapeHtml(pageThumb)}" alt="">` : thumb}
     <div class="page-info">
       <p class="page-title">${escapeHtml(data.title || tab.title || "")}</p>
       <p class="page-meta">${[data.uploader, data.duration ? fmtDuration(data.duration) : "", data.engine === "yt-dlp" ? "" : "HLS 兜底"].filter(Boolean).join(" · ")}</p>
@@ -241,7 +243,7 @@ async function refreshMedia() {
   for (const entry of list.slice(0, 8)) {
     const li = document.createElement("li");
     li.className = "media-item";
-    li.innerHTML = `<span class="media-kind">${entry.type || "media"}</span><span class="media-url" title="${escapeHtml(entry.url)}">${escapeHtml(shortUrl(entry.url))}</span>`;
+    li.innerHTML = `<span class="media-kind">${escapeHtml(entry.type || "media")}</span><span class="media-url" title="${escapeHtml(entry.url)}">${escapeHtml(shortUrl(entry.url))}</span>`;
     const btn = document.createElement("button");
     btn.className = "btn btn-sm";
     btn.textContent = "下载";
@@ -272,6 +274,12 @@ function shortUrl(url) {
 
 function escapeHtml(text = "") {
   return String(text).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+/** 只允许 http(s) 图片地址进 <img src>：网页里的图标 URL 也可能带引号/事件处理器 */
+function safeImage(url = "") {
+  const text = String(url || "").trim();
+  return /^https?:\/\//i.test(text) ? text : "";
 }
 
 $("retry").addEventListener("click", () => init());

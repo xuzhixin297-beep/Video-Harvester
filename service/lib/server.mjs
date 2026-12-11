@@ -6,7 +6,7 @@ import { probe, writeCookieFile } from "./ytdlp.mjs";
 import {
   parseMaxHeight,
   recommendedOptions,
-  shapeFormats,
+  finalizeProbe,
 } from "./formats.mjs";
 import { binaryVersions, ensureBinaries, resolveFfmpeg, resolveYtDlp } from "./binaries.mjs";
 import { loadConfig, writeLocalConfig, isWritableDir, WEB_DIST, ensureDir } from "./config.mjs";
@@ -55,17 +55,22 @@ function json(res, status, body) {
 function readBody(req, limit = 256 * 1024) {
   return new Promise((resolve, reject) => {
     let size = 0;
+    let oversized = false;
     const chunks = [];
     req.on("data", (c) => {
+      if (oversized) return;
       size += c.length;
       if (size > limit) {
-        reject(new Error("请求体过大"));
-        req.destroy();
+        oversized = true;
+        const err = new Error("请求体过大");
+        err.statusCode = 413;
+        reject(err);
+        req.pause(); // 不再收数据，交给上层回 413 后断开
         return;
       }
       chunks.push(c);
     });
-    req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+    req.on("end", () => { if (!oversized) resolve(Buffer.concat(chunks).toString("utf8")); });
     req.on("error", reject);
   });
 }
@@ -258,10 +263,11 @@ export async function createServer({ overrides = {}, log = () => {} } = {}) {
       } catch {}
       try {
         const info = await probe(target, { cfg, cookieFile, referer, headers, log });
-        const shaped = shapeFormats(info);
+        const shaped = finalizeProbe(info);
         const payload = {
           ok: true,
           engine: info.engine,
+          url: target,
           title: info.title,
           thumbnail: info.thumbnail,
           duration: info.duration,
@@ -306,6 +312,7 @@ export async function createServer({ overrides = {}, log = () => {} } = {}) {
         webpageUrl: sanitizeReferer(body.webpageUrl) || null,
         maxHeight: body.maxHeight === null ? null : parseMaxHeight(body.maxHeight, cfg.defaultMaxHeight),
         formatId: body.formatId ? String(body.formatId).replace(/[\r\n\u0000]/g, "").slice(0, 300) : null,
+        mergeAudio: body.mergeAudio === true,
         referer: sanitizeReferer(body.referer),
         headers: sanitizeHeaders(body.headers),
         cookies: sanitizeCookieHeader(body.cookies),
@@ -443,6 +450,8 @@ export async function createServer({ overrides = {}, log = () => {} } = {}) {
           json(res, status, {
             error: status === 500 ? humanizeError(err?.message || String(err)) : String(err?.message || err),
           });
+          // 请求体没读完：响应发出后立刻断开，避免残留数据占着连接
+          if (status === 413) res.once("finish", () => { try { req.destroy(); } catch {} });
         } else res.end();
       }
       return;
@@ -471,6 +480,19 @@ export async function createServer({ overrides = {}, log = () => {} } = {}) {
     }
     if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) {
       file = path.join(dist, "index.html"); // SPA 回退
+    }
+    // 符号链接可能把路径带出 dist：用 realpath 再确认一次
+    try {
+      const realDist = fs.realpathSync(dist);
+      const realFile = fs.existsSync(file) ? fs.realpathSync(file) : file;
+      const rel = path.relative(realDist, realFile);
+      if (rel.startsWith("..") || path.isAbsolute(rel)) {
+        res.writeHead(403);
+        return res.end("forbidden");
+      }
+      file = realFile;
+    } catch {
+      // 路径解析失败（并发删除等）就按原路径继续，下面还有存在性检查兜底
     }
     if (!fs.existsSync(file)) {
       res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": PANEL_CSP });

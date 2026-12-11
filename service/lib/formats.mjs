@@ -105,6 +105,22 @@ export function buildFormatSelector({ height = null, maxHeight = null, formatId 
   );
 }
 
+/**
+ * 探测结果 → 面板 payload 的格式列表。
+ * 各引擎返回的 formats 可能“已经整理过”（normalizeInfo / probeFallback），
+ * 再 shape 一次会丢 id 和音轨信息，所以统一在这里把关。
+ */
+export function finalizeProbe(info) {
+  if (info?.shaped) {
+    return {
+      formats: Array.isArray(info.formats) ? info.formats : [],
+      audio: info.audio || null,
+      bestAudioId: info.bestAudioId || null,
+    };
+  }
+  return shapeFormats(info || {});
+}
+
 /** 给面板生成“推荐选项”按钮 */
 export function recommendedOptions(info, { maxHeight = 1080 } = {}) {
   const { formats } = shapeFormats(info);
@@ -112,7 +128,7 @@ export function recommendedOptions(info, { maxHeight = 1080 } = {}) {
   const options = [];
   const has = (h) => heights.includes(h);
   const label = (h, text) => ({ key: String(h), label: text, maxHeight: h });
-  if (has(4320)) options.push(label(4320, "4K 2160p"));
+  if (has(4320)) options.push(label(4320, "8K 4320p"));
   if (has(2160)) options.push(label(2160, "4K 2160p"));
   if (has(1440)) options.push(label(1440, "2K 1440p"));
   if (has(1080)) options.push(label(1080, "1080p"));
@@ -124,13 +140,32 @@ export function recommendedOptions(info, { maxHeight = 1080 } = {}) {
   return options;
 }
 
-const fetchText = (url, { headers = {}, redirect = 5 } = {}) =>
+const MAX_FETCH_BYTES = 8 * 1024 * 1024;
+const METADATA_HOSTS = new Set(["169.254.169.254", "metadata.google.internal", "metadata.azure.com"]);
+
+function normalizeTarget(url) {
+  let u;
+  try { u = new URL(url); } catch { throw new Error("地址不是合法的 URL"); }
+  if (!/^https?:$/.test(u.protocol)) throw new Error("只支持 http(s) 视频地址");
+  if (METADATA_HOSTS.has(u.hostname)) throw new Error("不允许访问云元数据地址");
+  return u.toString();
+}
+
+const fetchText = (url, { headers = {}, redirect = 3 } = {}) =>
   new Promise((resolve, reject) => {
-    const mod = url.startsWith("https") ? https : http;
-    const req = mod.get(url, { headers, timeout: 25000 }, (res) => {
+    let target;
+    try { target = normalizeTarget(url); } catch (e) { return reject(e); }
+    const mod = target.startsWith("https") ? https : http;
+    const req = mod.get(target, { headers, timeout: 25000 }, (res) => {
       if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && redirect > 0) {
         res.resume();
-        const next = new URL(res.headers.location, url).toString();
+        let next;
+        try {
+          next = new URL(res.headers.location, target).toString();
+          if (!/^https?:/i.test(next)) throw new Error("重定向到了非 http(s) 地址，已拒绝");
+        } catch (e) {
+          return reject(e instanceof Error ? e : new Error("重定向地址非法"));
+        }
         return fetchText(next, { headers, redirect: redirect - 1 }).then(resolve, reject);
       }
       if (res.statusCode !== 200) {
@@ -138,13 +173,27 @@ const fetchText = (url, { headers = {}, redirect = 5 } = {}) =>
         return reject(new Error(`HTTP ${res.statusCode}`));
       }
       let data = "";
+      let bytes = 0;
       res.setEncoding("utf8");
-      res.on("data", (c) => (data += c));
-      res.on("end", () => resolve({ text: data, url, headers: res.headers }));
+      res.on("data", (c) => {
+        bytes += Buffer.byteLength(c);
+        if (bytes > MAX_FETCH_BYTES) {
+          req.destroy();
+          reject(new Error("页面内容过大（超过 8MB），已放弃解析"));
+          return;
+        }
+        data += c;
+      });
+      res.on("end", () => resolve({ text: data, url: target, headers: res.headers }));
     });
     req.on("error", reject);
     req.on("timeout", () => req.destroy(new Error("请求超时")));
   });
+
+/** URL 里的文件名解码失败时退回原文，别让一个怪名字炸掉整个探测 */
+function safeDecode(text) {
+  try { return decodeURIComponent(text); } catch { return text; }
+}
 
 /** 解析 HLS master playlist，返回各清晰度变体 */
 export function parseM3u8Master(text, baseUrl) {
@@ -202,6 +251,9 @@ export async function probeFallback(url, { headers = {}, referer = "" } = {}) {
         note: v.height ? `${v.height}p` : "HLS",
         format: `${v.height || "auto"}p (HLS)`,
         url: v.url,
+        label: v.height ? `${v.height}p` : "HLS",
+        kind: "muxed",
+        audio: null,
       }))
       .sort((a, b) => (b.height || 0) - (a.height || 0));
     return {
@@ -209,11 +261,12 @@ export async function probeFallback(url, { headers = {}, referer = "" } = {}) {
       engine: "hls-fallback",
       url,
       webpage_url: finalUrl,
-      title: decodeURIComponent(finalUrl.split("/").pop()?.split("?")[0] || "video"),
+      title: safeDecode(finalUrl.split("/").pop()?.split("?")[0] || "video"),
       duration: null,
       thumbnail: null,
       formats,
       audio: null,
+      shaped: true,
       extractor: "generic-hls",
       is_live: false,
       _raw: { masterText: res.text },
@@ -221,11 +274,16 @@ export async function probeFallback(url, { headers = {}, referer = "" } = {}) {
   }
 
   if (/^image\//i.test(contentType)) throw new Error("这个链接是图片，不是视频");
-  // 直链媒体文件：用 ffprobe 读分辨率
+  // 直链媒体文件：用 ffprobe 读分辨率（带上防盗链 Referer / UA，否则部分站点会 403）
   const ff = resolveFfmpeg();
   if (!ff.ffprobe) throw new Error("缺少 ffprobe，无法探测直链视频");
+  const ffHeaders = Object.entries(reqHeaders)
+    .filter(([k]) => /^(referer|origin|user-agent|cookie)$/i.test(k))
+    .map(([k, v]) => `${k}: ${v}`)
+    .join("\r\n");
   const r = await run(ff.ffprobe, [
     "-v", "error",
+    ...(ffHeaders ? ["-headers", ffHeaders + "\r\n"] : []),
     "-select_streams", "v:0",
     "-show_entries", "stream=width,height,codec_name,avg_frame_rate",
     "-show_entries", "format=format_name,duration,size,bit_rate",
@@ -242,7 +300,7 @@ export async function probeFallback(url, { headers = {}, referer = "" } = {}) {
     engine: "direct-media",
     url,
     webpage_url: finalUrl,
-    title: decodeURIComponent(finalUrl.split("/").pop()?.split("?")[0] || "video"),
+    title: safeDecode(finalUrl.split("/").pop()?.split("?")[0] || "video"),
     duration: f.duration ? Number(f.duration) : null,
     thumbnail: null,
     formats: [
@@ -262,9 +320,13 @@ export async function probeFallback(url, { headers = {}, referer = "" } = {}) {
         note: height ? `${height}p` : "直链",
         format: `${height ? `${height}p` : ""} 直链`,
         url: finalUrl,
+        label: height ? `${height}p` : "直链",
+        kind: "muxed",
+        audio: null,
       },
     ],
     audio: null,
+    shaped: true,
     extractor: "direct",
     is_live: false,
   };

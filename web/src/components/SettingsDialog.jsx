@@ -47,7 +47,7 @@ export default function SettingsDialog({ health, onClose, onSave }) {
           <label className="field">
             <span className="field-label">下载目录</span>
             <input className="input" value={form.downloadDir} onChange={set("downloadDir")} spellCheck={false} />
-            <small className="field-hint">绝对路径或相对项目根目录的路径；不可写时会拒绝保存。</small>
+            <small className="field-hint">必须是绝对路径（例如 D:\Videos），目录不存在会自动创建；相对路径会被拒绝。</small>
           </label>
 
           <div className="field-row">

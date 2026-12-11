@@ -33,6 +33,8 @@ export const removeJob = (id) => request(`/api/jobs/${id}`, { method: "DELETE" }
 export const openJob = (id) => request(`/api/jobs/${id}/open`, { method: "POST" });
 export const revealJob = (id) => request(`/api/jobs/${id}/reveal`, { method: "POST" });
 export const openDownloadDir = () => request("/api/open-dir", { method: "POST" });
+export const pauseQueue = () => request("/api/queue/pause", { method: "POST" });
+export const resumeQueue = () => request("/api/queue/resume", { method: "POST" });
 export const clearJobs = (finishedOnly = true) =>
   request("/api/jobs/clear", { method: "POST", body: JSON.stringify({ finishedOnly }) });
 

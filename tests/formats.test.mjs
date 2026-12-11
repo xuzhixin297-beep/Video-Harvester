@@ -2,13 +2,14 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   buildFormatSelector,
+  finalizeProbe,
   parseMaxHeight,
   parseM3u8Master,
   recommendedOptions,
   shapeFormats,
 } from "../service/lib/formats.mjs";
 import { humanizeError } from "../service/lib/queue.mjs";
-import { cookieHeaderToNetscape } from "../service/lib/ytdlp.mjs";
+import { cookieHeaderToNetscape, formatSelector } from "../service/lib/ytdlp.mjs";
 
 test("parseMaxHeight 认识常见写法", () => {
   assert.equal(parseMaxHeight("1080", 720), 1080);
@@ -63,9 +64,46 @@ test("recommendedOptions 按可用高度给按钮，且缺失默认高度时补�
   assert.ok(opts480.some((o) => o.key === "max480"), "没有 480p 轨道时应提供“最高 ≤480p”");
 });
 
+test("recommendedOptions 给 8K / 4K 不同标签", () => {
+  const info8k = {
+    formats: [
+      { format_id: "1", ext: "mp4", vcodec: "avc1", acodec: "none", height: 4320 },
+      { format_id: "2", ext: "mp4", vcodec: "avc1", acodec: "none", height: 2160 },
+      { format_id: "3", ext: "m4a", vcodec: "none", acodec: "mp4a", tbr: 128 },
+    ],
+  };
+  const labels = recommendedOptions(info8k, { maxHeight: 2160 }).map((o) => o.label);
+  assert.ok(labels.includes("8K 4320p"));
+  assert.ok(labels.includes("4K 2160p"));
+});
+
 test("buildFormatSelector 生成合法的选择器", () => {
   assert.equal(buildFormatSelector({ maxHeight: 1080 }), "bestvideo[height<=1080]+bestaudio/bestvideo[height<=1080]/best[height<=1080]/best");
   assert.equal(buildFormatSelector({ formatId: "137" }), "137");
+});
+
+test("ytdlp formatSelector 选纯视频轨道时自动配音频", () => {
+  assert.equal(formatSelector({ formatId: "137" }), "137");
+  assert.equal(formatSelector({ formatId: "137", mergeAudio: true }), "137+bestaudio/best");
+  assert.match(formatSelector({ maxHeight: 1080 }), /^bv\*\[height<=1080\]\+ba/);
+  assert.match(formatSelector({ maxHeight: null }), /\+ba/);
+});
+
+test("finalizeProbe 不会二次整理已经 shaped 的结果（否则 id/音轨会丢）", () => {
+  const shapedOnce = {
+    formats: [{ id: "137", height: 1080, kind: "video-only", label: "1080p", audio: { id: "251", ext: "webm" } }],
+    audio: { id: "251", ext: "webm", tbr: 160 },
+    bestAudioId: "251",
+    shaped: true,
+  };
+  const out = finalizeProbe(shapedOnce);
+  assert.equal(out.formats[0].id, "137");
+  assert.equal(out.formats[0].audio.id, "251");
+  assert.equal(out.audio.id, "251");
+
+  const raw = finalizeProbe(fixtureInfo);
+  assert.equal(raw.formats[0].id, "137", "原始 yt-dlp 结构会被正常整理");
+  assert.equal(raw.audio.id, "251");
 });
 
 test("parseM3u8Master 解析清晰度变体并解析相对地址", () => {

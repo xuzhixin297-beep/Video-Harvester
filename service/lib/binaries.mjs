@@ -28,6 +28,10 @@ function which(cmd) {
 
 const cache = new Map();
 
+// 版本探针要 spawn 2~3 个进程，/api/health 会频繁调用 → 缓存 60 秒
+const VERSIONS_TTL = 60000;
+let versionsCache = null;
+
 /** 找到可用的 yt-dlp：环境变量 > vendor/ > PATH */
 export function resolveYtDlp() {
   if (cache.has("ytdlp")) return cache.get("ytdlp");
@@ -57,6 +61,7 @@ export function resolveFfmpeg() {
 
 export function invalidateBinaryCache() {
   cache.clear();
+  versionsCache = null;
 }
 
 const httpGetJson = (url) =>
@@ -183,6 +188,7 @@ async function verifyReleaseAsset(release, assetName, dest, log = () => {}) {
 }
 
 export async function binaryVersions() {
+  if (versionsCache && Date.now() - versionsCache.at < VERSIONS_TTL) return versionsCache.value;
   const ytdlp = resolveYtDlp();
   const ff = resolveFfmpeg();
   const version = async (exe, args) => {
@@ -191,11 +197,13 @@ export async function binaryVersions() {
     const line = (r.stdout || r.stderr || "").split(/\r?\n/)[0];
     return r.ok && line ? line.trim() : null;
   };
-  return {
+  const value = {
     ytdlp: ytdlp ? await version(ytdlp, ["--version"]) : null,
     ffmpeg: ff.ffmpeg ? await version(ff.ffmpeg, ["-version"]) : null,
     ffprobe: ff.ffprobe ? await version(ff.ffprobe, ["-version"]) : null,
   };
+  versionsCache = { at: Date.now(), value };
+  return value;
 }
 
 /**

@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { sanitizeHeaders, sanitizeProxy, sanitizeReferer } from "./security.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -33,18 +34,34 @@ function readJson(file) {
   }
 }
 
+const CONTAINERS = new Set(["mp4", "mkv", "webm"]);
+
+/** 把任意来源的配置归一成安全值：坏值退回默认，而不是在下载中途炸掉 */
+function normalize(cfg) {
+  cfg.port = Number(cfg.port) || 9527;
+  cfg.concurrency = Math.max(1, Math.min(8, Number(cfg.concurrency) || 2));
+  cfg.defaultMaxHeight = Math.max(144, Math.min(4320, Number(cfg.defaultMaxHeight) || 1080));
+  cfg.container = CONTAINERS.has(cfg.container) ? cfg.container : "mp4";
+  cfg.preferCodec = typeof cfg.preferCodec === "string" && cfg.preferCodec ? cfg.preferCodec : "avc1";
+  try { cfg.networkProxy = sanitizeProxy(cfg.networkProxy) || ""; } catch { cfg.networkProxy = ""; }
+  cfg.userAgent = String(cfg.userAgent || "").slice(0, 512);
+  cfg.extraYtDlpArgs = Array.isArray(cfg.extraYtDlpArgs)
+    ? cfg.extraYtDlpArgs.map(String).filter((a) => a.length > 0 && a.length <= 256).slice(0, 32)
+    : [];
+  cfg.host = String(cfg.host || "127.0.0.1").slice(0, 128);
+  cfg.autoDownloadBinaries = Boolean(cfg.autoDownloadBinaries);
+  if (!path.isAbsolute(cfg.downloadDir)) {
+    cfg.downloadDir = path.resolve(ROOT, cfg.downloadDir);
+  }
+  return cfg;
+}
+
 /** 合并 config.json + 本机私有 config.local.json（后者优先，且不入库） */
 export function loadConfig(overrides = {}) {
   const base = readJson(path.join(ROOT, "config.json"));
   const local = readJson(CONFIG_LOCAL);
   const cfg = { ...DEFAULTS, ...base, ...local, ...overrides };
-  if (!path.isAbsolute(cfg.downloadDir)) {
-    cfg.downloadDir = path.resolve(ROOT, cfg.downloadDir);
-  }
-  cfg.port = Number(cfg.port) || 9527;
-  cfg.concurrency = Math.max(1, Math.min(8, Number(cfg.concurrency) || 2));
-  cfg.defaultMaxHeight = Number(cfg.defaultMaxHeight) || 1080;
-  return cfg;
+  return normalize(cfg);
 }
 
 /** 用户可见的配置文件路径（用于面板显示） */

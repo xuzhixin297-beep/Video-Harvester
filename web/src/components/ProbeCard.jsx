@@ -9,14 +9,18 @@ export default function ProbeCard({ data, selection, onSelect, onDownload, onBat
 
   const best = useMemo(() => formats[0] || null, [formats]);
 
-  const pick = (option) => onSelect({ maxHeight: option.maxHeight, formatId: null, label: option.label });
+  const pick = (option) =>
+    onSelect({ maxHeight: option.maxHeight, formatId: null, mergeAudio: false, label: option.label });
 
   const pickFormat = (f) => {
     const numericId = /^\d+$/.test(String(f.id)) ? String(f.id) : null;
+    const videoOnly = f.kind === "video-only";
     onSelect({
       maxHeight: f.height ?? null,
       formatId: isFallback ? null : numericId,
-      label: `${f.height ? `${f.height}p` : "原始"} · ${f.protocol}`,
+      // 纯视频轨没有声音：下载时让 yt-dlp 自动配上最佳音频再合并
+      mergeAudio: !isFallback && videoOnly,
+      label: `${f.height ? `${f.height}p` : "原始"} · ${f.protocol}${videoOnly ? " · 自动配音频" : ""}`,
     });
     setShowAll(false);
   };
@@ -107,7 +111,7 @@ export default function ProbeCard({ data, selection, onSelect, onDownload, onBat
       <div className="result-foot">
         <span className="muted">
           将下载：<b>{selection.label}</b>
-          {data.audio ? " · 自动匹配最佳音轨" : ""}
+          {selection.mergeAudio ? " · 自动匹配最佳音轨" : data.audio ? " · 自动匹配最佳音轨" : ""}
         </span>
         <div className="result-actions">
           <button className="btn btn-primary btn-lg" onClick={() => onDownload()}>
