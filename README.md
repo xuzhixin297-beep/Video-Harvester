@@ -2,12 +2,13 @@
 
 把浏览器里正在播放的视频，以**原始最高分辨率**（1080p / 1440p / 2160p，支持到 8K）保存成 MP4 到本地。
 
-它由两部分组成：
+它由一个本地引擎 + 三个客户端组成：
 
 | 部分 | 作用 |
 | --- | --- |
+| **本地引擎 + 面板**（核心） | 监听 `127.0.0.1:9527`：探测清晰度、选轨、加入下载队列、看进度、打开文件。底层用 `yt-dlp + ffmpeg` 组合音视频并合并成 MP4。 |
 | **浏览器扩展**（Chrome / Edge） | 抓当前标签页的视频地址、带上你的 Cookie 和 Referer，一键交给本地服务；也能列出页面里出现的所有 HLS/MP4 流。 |
-| **本地服务 + 面板** | `localhost:9527` 的下载面板：探测清晰度、选轨、加入下载队列、看进度、打开文件。底层用 `yt-dlp + ffmpeg` 组合音视频并合并成 MP4。 |
+| **油猴脚本**（任何浏览器） | Tampermonkey / Violentmonkey 安装，Firefox / Safari / Chrome 系通用。同样把地址 + Cookie 交给本地引擎；直连被拦时回退到 Web 面板。详见 [`userscript/README.md`](userscript/README.md)。 |
 
 > 只处理**没有 DRM 加密**的视频（绝大多数流媒体站的免费内容、同人/补帧站、私人收藏页）。Netflix / Disney+ / U-NEXT 这类 Widevine 加密站点会明确报错"视频受 DRM 保护"，不会假装能下载。
 
@@ -96,6 +97,10 @@ npm start -- --proxy http://127.0.0.1:7890 # 全局走代理下载
 
 面板输入框里一次粘贴多行地址，回车会进入批量模式，全部用默认清晰度加入队列。
 
+**方式 D：任何浏览器（油猴脚本）**
+
+Firefox / Safari 或者不方便装扩展的机器：装 [Tampermonkey](https://www.tampermonkey.net/) → 安装 [`userscript/video-harvester.user.js`](userscript/video-harvester.user.js) → 打开视频页点右下角 🎣 → 选清晰度 → 「下载本页」。它和扩展共用同一个本地引擎、同一个队列、同一个下载目录，两版可以同时装。完整说明见 [`userscript/README.md`](userscript/README.md)。
+
 ---
 
 ## 换一台电脑：从 GitHub 下载开始（Windows 全流程）
@@ -161,18 +166,20 @@ npm run build:web
 
 ---
 
-## 面板与扩展的能力对照
+## 三个客户端的能力对照
 
-| 能力 | 扩展弹窗 | 面板 |
-| --- | --- | --- |
-| 探测当前页清晰度 | ✅ | ✅（粘贴地址或 `?url=`） |
-| 携带 Cookie / Referer | ✅ 自动 | ✅ 扩展跳转时带上 |
-| 列出页面内所有媒体流 | ✅ | ❌ |
-| 下载队列 / 并发 / 进度 | ❌ | ✅ |
-| 暂停、重试、取消、打开文件 | ❌ | ✅ |
-| 设置下载目录 / 代理 | ❌ | ✅ |
+| 能力 | 扩展弹窗 | 油猴脚本 | 面板 |
+| --- | --- | --- | --- |
+| 适用浏览器 | Chrome / Edge | **任何浏览器**（TM / VM） | 任何浏览器 |
+| 探测当前页清晰度 | ✅ | ✅ 交给引擎 | ✅（粘贴地址或 `?url=`） |
+| 携带 Cookie / Referer | ✅ 自动 | ✅ 自动（尽量含 HttpOnly） | ✅ 扩展/脚本跳转时带上 |
+| 列出页面内所有媒体流 | ✅ | ✅ 网络嗅探 + DOM | ❌ |
+| 一键加入下载队列 | ✅ | ✅ | ✅ |
+| 下载队列 / 并发 / 进度 | ❌ | ❌（跳面板看） | ✅ |
+| 暂停、重试、取消、打开文件 | ❌ | ❌ | ✅ |
+| 设置下载目录 / 代理 | ❌ | ❌ | ✅ |
 
-扩展是"入口"，重活全在面板里干。
+扩展和油猴脚本都是"入口"，重活全在面板里干；三者共用同一个引擎与配置。
 
 ---
 
@@ -185,6 +192,14 @@ npm run build:web
 **提示 403 / 需要登录**
 
 视频需要登录态。先在浏览器（Chrome / Edge）里登录，再从**同一个标签页**点扩展下载（扩展会把 Cookie 和 Referer 一起带上）。有些站还会校验 IP 或限时 token，那就得在播放器打开的那几秒内点下载。
+
+**油猴脚本提示「本地服务不认识这个来源」/ 连不上**
+
+本地服务只认面板与扩展来源，个别浏览器会把用户脚本的请求标成扩展来源而吃 403。处理：确认 `npm start` 已经跑起来 → 点脚本面板里的「面板」按钮，走 `127.0.0.1:9527/?url=…` 的 Web 面板路径（所有浏览器都成立）；或者换用 Chrome / Edge 扩展。
+
+**油猴脚本支持 Firefox / Safari 吗**
+
+支持。装 Tampermonkey（Firefox / Safari 版）或 Violentmonkey，安装同一个 `.user.js` 即可。Safari 需要先在「设置 → 扩展」里启用 Tampermonkey。详见 [`userscript/README.md`](userscript/README.md)。
 
 **只探测到 720p**
 
@@ -302,7 +317,7 @@ curl.exe -s -o NUL -w "%{http_code}`n" --path-as-is "http://127.0.0.1:9527/..%2f
 ```powershell
 npm run dev        # 服务热重载
 npm run build:web  # 重新构建面板（改 web/ 之后）
-npm test           # 单元测试 + 接口测试（当前 41 条全绿）
+npm test           # 单元测试 + 接口测试（当前 51 条全绿，另 1 条真实探针默认跳过）
 npm run bench      # 本地测试台：现场 ffmpeg 转一套 1080p/720p HLS，起一个假"动画站"
 npm run package    # 构建面板 + 打扩展 zip 到 release/
 ```
@@ -323,6 +338,7 @@ service/            本地服务（Node 原生 http，无框架）
     server.mjs      HTTP API + SSE + 静态面板
 web/                React 19 + Vite 面板
 extension/          MV3 扩展（Chrome / Edge，无构建步骤，直接加载）
+userscript/         油猴脚本（Tampermonkey / Violentmonkey，单文件；Firefox / Safari 等）
 scripts/            setup / make-icons / package
 tests/              单元与接口测试、本地测试台
 ```
@@ -356,6 +372,7 @@ npm run probe -- http://127.0.0.1:8099/video/master.m3u8   # 终端 B，验证�
 
 ## 版本记录
 
+- `v0.3.0` 新增**油猴脚本版**（`userscript/`）：一套引擎、三个客户端。任何浏览器（Tampermonkey / Violentmonkey）都能把页面视频交给本地引擎；fetch/XHR 嗅探 + `<video>`/`<source>` 扫描、GM_cookie 读取 HttpOnly Cookie、画质下拉、快捷键与管理器菜单、服务不可直连时回退 Web 面板；引擎 API 与安全闸零改动。新增 `tests/userscript.test.mjs`（10 条离线断言 + 1 条 `VH_LIVE=1` 真实探针），全套 51 条全绿。
 - `3f3baa6` 全仓复查小修：纯视频轨自动配音频、探测结果防二次整理（修 id/音轨丢失）、配置归一、暂停/恢复改为带 JSON 的 POST、下载地址改用探测结果、请求体超限 413、静态文件 realpath 校验、引擎版本缓存、扩展输出转义；新增 `tests/config.test.mjs`，41 条测试全绿。
 - `13db0b2` 安全加固：Host / Origin / Content-Type 三道闸、CORS 收口、URL/头/Cookie/路径清洗、下载目录白名单、限流、供应链 SHA256 校验、面板 CSP。
 - `93ee4b1` 双击 `start.cmd` 启动、换机部署章节、`--port` 空格写法修正、`.gitattributes` 锁 CRLF。
